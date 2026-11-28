@@ -230,6 +230,9 @@ async function submitBooking() {
     attendees: parseInt($('f-attendees').value) || 1, purpose: $('f-purpose').value.trim(), note: $('f-note').value.trim(),
   };
   if (!body.name || !body.phone || !body.email) return showErr('rv-err', '請填寫姓名、手機與 Email');
+  if (!/^\+?[0-9]{8,15}$/.test(body.phone.replace(/[-\s]/g, ''))) return showErr('rv-err', '手機號碼格式不正確（例：0912345678）');
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(body.email)) return showErr('rv-err', 'Email 格式不正確');
+  if (body.attendees < 1 || body.attendees > 1000) return showErr('rv-err', '人數請填 1 以上');
   const btn = $('rv-submit'); btn.disabled = true; btn.textContent = '送出中…';
   const { ok, data } = await postJSON('/api/book', body);
   btn.disabled = false; btn.textContent = '確認預約';
@@ -313,6 +316,9 @@ async function doLogin() {
 async function doRegister() {
   const body = { name: $('r-name').value.trim(), email: $('r-email').value.trim(), phone: $('r-phone').value.trim(), password: $('r-pw').value };
   if (!body.name || !body.email || !body.phone || !body.password) return showErr('r-err', '請填寫所有欄位');
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(body.email)) return showErr('r-err', 'Email 格式不正確');
+  if (!/^09[0-9]{8}$/.test(body.phone.replace(/[-\s]/g, ''))) return showErr('r-err', '手機號碼格式不正確（例：0912345678）');
+  if (body.password.length < 6) return showErr('r-err', '密碼至少 6 碼');
   const { ok, data } = await postJSON('/api/members/register', body);
   if (!ok) return showErr('r-err', data.error || '註冊失敗');
   _regMemberId = data.member_id;

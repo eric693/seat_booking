@@ -330,8 +330,8 @@ async function login(e) {
     });
     const data = await res.json();
     if (res.ok && data.success) {
-      // 存舊式 pw 相容
-      sessionStorage.setItem('adminPw', pw);
+      // 僅存登入狀態旗標（不再把密碼存在瀏覽器）
+      sessionStorage.setItem('adminPw', '1');
       sessionStorage.setItem('adminUsername', uname);
       if (data.user) sessionStorage.setItem('adminUser', JSON.stringify(data.user));
       window.location.href = '/dashboard';

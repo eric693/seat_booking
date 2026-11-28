@@ -2806,7 +2806,8 @@ function logout() {
 
 // ── DASHBOARD ──
 // ── 樓層時段看板（可點選編輯）──
-const SLOT_COUNT = 28;              // 08:00–22:00，每格 30 分鐘
+let SLOT_COUNT = 28;                // 看板格數（每格 30 分鐘），依後端 slot_count 更新
+let GRID_START = 480;               // 看板起始分鐘（預設 08:00），依後端 grid_start 更新
 const FB_STATUS = {
   free:      { label: '空閒' },
   pending:   { label: '待審核' },
@@ -2823,7 +2824,7 @@ function escH(s) {
 function localDate(d = new Date()) {
   return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 }
-function slotTime(i) { const m = 480 + i * 30; return `${String(Math.floor(m/60)).padStart(2,'0')}:${String(m%60).padStart(2,'0')}`; }
+function slotTime(i) { const m = (GRID_START + i * 30) % 1440; return `${String(Math.floor(m/60)).padStart(2,'0')}:${String(m%60).padStart(2,'0')}`; }
 function timeToMin(t) { const [h, m] = t.split(':').map(Number); return h * 60 + m; }
 
 function initFloorDate() {
@@ -2843,7 +2844,7 @@ function _nowSlotFor(date) {
   if (date < today) return 99;
   if (date > today) return -1;
   const now = new Date();
-  return Math.floor((now.getHours() * 60 + now.getMinutes() - 480) / 30);
+  return Math.floor((now.getHours() * 60 + now.getMinutes() - GRID_START) / 30);
 }
 
 async function loadFloorStatus(silent = false) {
@@ -2857,9 +2858,10 @@ async function loadFloorStatus(silent = false) {
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || res.status);
     _floorData = data;
+    if (data.slot_count) { SLOT_COUNT = data.slot_count; GRID_START = data.grid_start; }
     if (!data.rooms || !data.rooms.length) { board.innerHTML = '<div style="text-align:center;padding:20px;color:var(--ink-60);">無會議室資料</div>'; return; }
     const nowSlot = _nowSlotFor(date);
-    let html = `<div class="time-axis">${Array.from({length: SLOT_COUNT}, (_, i) => `<div class="time-tick">${i % 2 === 0 ? (8 + i/2) + ':00' : ''}</div>`).join('')}</div>`;
+    let html = `<div class="time-axis">${Array.from({length: SLOT_COUNT}, (_, i) => { const m = GRID_START + i * 30; return `<div class="time-tick">${m % 60 === 0 ? (m >= 1440 ? '次' : '') + ((m / 60) % 24) + ':00' : ''}</div>`; }).join('')}</div>`;
     const floors = {};
     data.rooms.forEach(r => { (floors[r.floor] = floors[r.floor] || []).push(r); });
     Object.keys(floors).sort((a, b) => (parseInt(a)||0) - (parseInt(b)||0)).forEach(floor => {
@@ -4031,15 +4033,18 @@ function resizeImage(file, maxSize = 1600) {
     img.onload = () => {
       URL.revokeObjectURL(url);
       let dw = img.width, dh = img.height;
-      if (dw <= maxSize && dh <= maxSize) { resolve(file); return; }
-      if (dw > dh) { dh = Math.round(dh * maxSize / dw); dw = maxSize; }
-      else         { dw = Math.round(dw * maxSize / dh); dh = maxSize; }
+      // 尺寸已夠小且檔案不大（< 4MB）時直接使用原檔
+      if (dw <= maxSize && dh <= maxSize && file.size < 4 * 1024 * 1024) { resolve(file); return; }
+      if (dw > maxSize || dh > maxSize) {
+        if (dw > dh) { dh = Math.round(dh * maxSize / dw); dw = maxSize; }
+        else         { dw = Math.round(dw * maxSize / dh); dh = maxSize; }
+      }
       const canvas = document.createElement('canvas');
       canvas.width = dw; canvas.height = dh;
       canvas.getContext('2d').drawImage(img, 0, 0, dw, dh);
       canvas.toBlob(blob => {
         if (!blob) { reject(new Error('縮放失敗')); return; }
-        resolve(new File([blob], file.name.replace(/\.[^.]+$/, '.jpg'), { type: 'image/jpeg' }));
+        resolve(new File([blob], (((file.name || 'photo').replace(/\.[^.]+$/, '')) || 'photo') + '.jpg', { type: 'image/jpeg' }));
       }, 'image/jpeg', 0.9);
     };
     img.onerror = () => reject(new Error('圖片載入失敗'));
@@ -4067,7 +4072,7 @@ function autoCropImage(file, ratio, maxSize = 1200) {
       canvas.getContext('2d').drawImage(img, sx, sy, sw, sh, 0, 0, dw, dh);
       canvas.toBlob(blob => {
         if (!blob) { reject(new Error('裁切失敗')); return; }
-        resolve(new File([blob], file.name.replace(/\.[^.]+$/, '.jpg'), { type: 'image/jpeg' }));
+        resolve(new File([blob], (((file.name || 'photo').replace(/\.[^.]+$/, '')) || 'photo') + '.jpg', { type: 'image/jpeg' }));
       }, 'image/jpeg', 0.88);
     };
     img.onerror = () => reject(new Error('圖片載入失敗'));
@@ -4335,16 +4340,18 @@ async function loadBlockedSlots() {
   let url = `/admin/api/blocked-slots?from=${fromEl.value}`;
   if (toEl.value) url += `&to=${toEl.value}`;
   const slots = await (await fetch(url, {headers:H})).json();
+  window._blSlots = slots;
   const list = document.getElementById('blList');
   if (!slots.length) { list.innerHTML = '<div style="text-align:center;padding:40px;color:var(--ink-60);">此期間沒有封鎖時段</div>'; return; }
   const byDate = {};
   slots.forEach(s => { if (!byDate[s.date]) byDate[s.date] = []; byDate[s.date].push(s); });
   list.innerHTML = Object.entries(byDate).map(([date, items]) => `
-    <div style="margin-bottom:16px;">
+    <div class="bl-group" style="margin-bottom:16px;">
       <div style="font-size:13px;font-weight:600;color:var(--ink-60);margin-bottom:8px;padding-bottom:4px;border-bottom:1px solid var(--border);">${date}</div>
-      ${items.map(s => `<div style="display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid #f5f5f5;">
+      ${items.map(s => `<div class="bl-row" style="display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid #f5f5f5;">
         <div style="width:120px;font-weight:600;">${s.start_time} – ${s.end_time}</div>
         <div style="flex:1;color:var(--ink-60);font-size:13px;">${s.room_name}${s.reason?' · '+s.reason:''}</div>
+        <button class="btn btn-outline btn-sm" onclick="editBlockedSlot(${s.id})">編輯</button>
         <button class="btn btn-sm btn-danger" onclick="deleteBlockedSlot(${s.id})">刪除</button>
       </div>`).join('')}
     </div>`).join('');
@@ -4882,7 +4889,7 @@ async function loadLoginLogs() {
             <td>${l.success ? '<span style="color:var(--green);font-weight:600;">✓ 成功</span>' : '<span style="color:var(--red);font-weight:600;">✗ 失敗</span>'}</td>
             <td style="font-family:monospace;font-size:12px;white-space:nowrap;">${l.ip_address||'—'}</td>
             <td style="font-size:13px;white-space:nowrap;">${[l.country,l.city].filter(Boolean).join(' ')||'—'}</td>
-            <td style="font-size:12px;color:var(--ink-60);white-space:normal;word-break:break-word;min-width:220px;">${parseUA(l.user_agent)}<br><span style="font-size:11px;opacity:.6;" title="${(l.user_agent||'').replace(/"/g,'&quot;')}">${l.user_agent||''}</span></td>
+            <td style="font-size:12px;color:var(--ink-60);white-space:normal;word-break:break-word;min-width:220px;">${parseUA(l.user_agent)}<br><span style="font-size:11px;opacity:.6;" title="${(l.user_agent||'').replace(/"/g,'&quot;')}">${l.user_agent||''}</span>${window._isSuper ? `<br><button class="btn btn-sm" style="background:var(--red-light);color:var(--red);padding:2px 8px;font-size:11px;margin-top:4px;" onclick="deleteLoginLog(${l.id})">刪除</button>` : ''}</td>
           </tr>`; }).join('')}
         </tbody>
       </table>
@@ -5002,7 +5009,10 @@ async function loadChatSessions() {
           <div style="font-size:12px;color:var(--ink-60);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
             ${s.last_message || '（無訊息）'}
           </div>
-          <div style="font-size:11px;color:var(--ink-60);margin-top:4px;">${s.updated_at}</div>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-top:4px;">
+            <span style="font-size:11px;color:var(--ink-60);">${s.updated_at}</span>
+            <button class="btn btn-sm" style="background:var(--red-light);color:var(--red);padding:2px 8px;font-size:11px;" onclick="event.stopPropagation();deleteChatSession(${s.id})">刪除</button>
+          </div>
         </div>`;
     }).join('');
   } catch(e) {
@@ -5260,7 +5270,7 @@ async function loadPointsPage() {
         <td style="font-size:12px;color:var(--ink-60);font-family:monospace;">${t.member_number}</td>
         <td><span style="background:${(typeColor[t.type]||'var(--ink)')}22;color:${typeColor[t.type]||'var(--ink)'};padding:2px 8px;border-radius:4px;font-size:12px;font-weight:600;">${typeLabel[t.type]||t.type}</span></td>
         <td style="font-weight:700;color:${t.points>0?'var(--green)':'var(--red)'};">${t.points>0?'+':''}${t.points}</td>
-        <td style="font-size:12px;color:var(--ink-60);">${t.description}</td>
+        <td style="font-size:12px;color:var(--ink-60);">${t.description}${window._isSuper ? ` <button class="btn btn-sm" style="background:var(--red-light);color:var(--red);padding:2px 8px;font-size:11px;margin-left:6px;" onclick="deletePointTx(${t.id})">刪除</button>` : ''}</td>
       </tr>`).join('') : '<tr><td colspan="6" style="text-align:center;padding:30px;color:var(--ink-60);">尚無點數記錄</td></tr>';
   } catch(e) {
     tbody.innerHTML = '<tr><td colspan="6" style="color:var(--red);text-align:center;padding:20px;">載入失敗</td></tr>';
@@ -6063,6 +6073,7 @@ function renderLineUsers() {
       <td style="color:var(--ink-60);font-size:13px;">${u.created_at || '—'}</td>
       <td>
         <div style="display:flex;gap:6px;">
+          <button class="btn btn-outline btn-sm" onclick="editLineUser('${u.line_user_id}')">編輯</button>
           <button class="btn btn-outline btn-sm" onclick="toggleLineAdmin('${u.line_user_id}')">${u.is_admin ? '取消管理員' : '設為管理員'}</button>
           <button class="btn btn-danger btn-sm" onclick="deleteLineUser('${u.line_user_id}', '${(u.display_name||'此用戶').replace(/'/g,"\\'")}')">刪除</button>
         </div>
@@ -6569,8 +6580,9 @@ function closeRedemptionItemModal() {
 }
 
 async function uploadRedemptionImage(input) {
-  const file = input.files[0];
-  if (!file) return;
+  const raw = input.files[0];
+  if (!raw) return;
+  let file; try { file = await resizeImage(raw, 1600); } catch { file = raw; }
   const fd = new FormData(); fd.append('image', file);
   try {
     const res = await fetch('/admin/api/redemption/upload-image', {
@@ -6621,7 +6633,10 @@ async function saveRedemptionItem() {
 async function deleteRedemptionItem(id, name) {
   if (!confirm(`確定刪除「${name}」？此操作無法還原。`)) return;
   try {
-    await fetch(`/admin/api/redemption/items/${id}`, { method: 'DELETE', credentials: 'include' });
+    const res = await fetch(`/admin/api/redemption/items/${id}`, { method: 'DELETE', credentials: 'include' });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) { toast(d.error || '刪除失敗', 'error'); return; }
+    toast(d.message || '已刪除');
     loadAdminRedemptionItems();
   } catch(e) { alert('刪除失敗'); }
 }
@@ -6689,5 +6704,6 @@ window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); _pwaPr
 window.addEventListener('appinstalled', () => { document.getElementById('pwaInstallBtn').style.display = 'none'; toast('已安裝到桌面'); });
 async function pwaInstall() { if (!_pwaPrompt) return; _pwaPrompt.prompt(); await _pwaPrompt.userChoice; _pwaPrompt = null; document.getElementById('pwaInstallBtn').style.display = 'none'; }
 </script>
+<script src="/static/admin_extras.js?v=20261128c"></script>
 </body>
 </html>

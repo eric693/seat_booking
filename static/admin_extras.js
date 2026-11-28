@@ -1,0 +1,509 @@
+// 後台擴充：各模組操作說明、清單搜尋／篩選、補齊新增／編輯／刪除
+'use strict';
+
+// ══════════════════════════════════════════════
+// 1. 操作說明
+// ══════════════════════════════════════════════
+const ADMIN_HELP = {
+  dashboard: `
+    <p><b>用途：</b>一眼掌握今天（或指定日期）各空間的使用狀況與最新預約。</p>
+    <ul>
+      <li><b>樓層時段看板：</b>上方選日期，或按「今天」。每一格是一個時段，顏色代表已預約／清潔中／封鎖／空閒。</li>
+      <li><b>點已預約的格子：</b>可審核通過、標記完成、取消預約或編輯詳細資料。</li>
+      <li><b>點空閒的格子：</b>可直接「新增預約」（例如電話預約、現場客人）或「封鎖這個時段」。</li>
+      <li><b>最新預約：</b>可用上方下拉選單篩選狀態與空間，按「查看全部」到預約管理。</li>
+    </ul>`,
+  bookings: `
+    <p><b>用途：</b>查看、搜尋與處理所有預約。</p>
+    <ul>
+      <li><b>新增：</b>右上「＋ 新增預約」，填空間、日期、時間與聯絡人（適用電話或現場預約）。</li>
+      <li><b>搜尋：</b>可輸入姓名、手機、Email 或預約編號。</li>
+      <li><b>篩選：</b>依日期、狀態（待審核／已確認／已完成／已取消）、空間。按「清除」回到全部。</li>
+      <li><b>審核／完成／取消／編輯／刪除：</b>使用每筆右側的按鈕。取消後時段會釋出給其他客人。</li>
+      <li><b>匯出：</b>「⬇ 匯出 Excel」會匯出目前篩選後的結果。</li>
+    </ul>
+    <p class="help-note">時段制預約（早／午／晚）會在備註顯示「[時段] …」與套用的組合優惠。</p>`,
+  rooms: `
+    <p><b>用途：</b>管理可預約的空間。</p>
+    <ul>
+      <li><b>新增：</b>「＋ 新增會議室」填名稱、類型、人數、每小時費率、照片與設備。</li>
+      <li><b>編輯：</b>每張卡片的「編輯」，可設最低時數、清潔緩衝、提前預約限制、防止零碎空檔，以及此空間自己的時段價格（留空＝用全站時段價格）。</li>
+      <li><b>刪除：</b>卡片上的「刪除」。已有預約的空間建議改為「停用」，保留歷史紀錄。</li>
+      <li><b>搜尋／篩選：</b>上方可依名稱搜尋、依狀態篩選。</li>
+    </ul>`,
+  content: `
+    <p><b>用途：</b>設定前台網站上的文字與功能開關。改完務必按最下方「儲存所有變更」。</p>
+    <ul>
+      <li><b>主頁 Hero、聯絡資訊、預約須知：</b>直接改文字，前台即時更新。</li>
+      <li><b>時段方案：</b>設定早／午／晚等時段的時間與價格，以及組合優惠價（例：早＋午 $250）。結束時間早於開始代表跨日（18:00–02:00）。</li>
+      <li><b>會員專區顯示設定：</b>每個區塊可設「所有人／僅指定會員／隱藏」。</li>
+      <li><b>預約提示訊息：</b>可自訂預約失敗時跳出的文字，{start}、{min} 等會自動帶入。</li>
+    </ul>`,
+  photos: `
+    <p><b>用途：</b>管理各空間的照片（每間最多 5 張）。</p>
+    <ul>
+      <li><b>上傳：</b>點「上傳照片」或拖曳圖片。支援 JPG、PNG、GIF、WEBP、HEIC，過大的照片會自動縮小。</li>
+      <li><b>封面：</b>「設封面」決定前台卡片顯示哪一張。</li>
+      <li><b>排序：</b>拖曳調整順序後按「💾 儲存排序」。</li>
+      <li><b>裁切：</b>「✂ 調整範圍」可重新框選照片範圍。</li>
+      <li><b>刪除：</b>照片上的「刪除」。</li>
+    </ul>`,
+  formfields: `
+    <p><b>用途：</b>設定前台預約表單要填哪些欄位。</p>
+    <ul>
+      <li><b>新增：</b>「+ 新增欄位」，可選文字、下拉選單、多行文字等類型。</li>
+      <li><b>編輯：</b>直接修改欄位名稱、提示文字、是否必填。</li>
+      <li><b>刪除：</b>自訂欄位可刪除；系統欄位（姓名、手機、Email）無法刪除。</li>
+      <li><b>排序：</b>拖曳調整。改完按「儲存變更」；「還原預設」會回到初始欄位。</li>
+    </ul>`,
+  blocked: `
+    <p><b>用途：</b>設定空間的開放時間，以及臨時不開放的時段（公休、維修、包場）。</p>
+    <ul>
+      <li><b>各會議室時段設定：</b>點空間名稱，設定每週開放時段與例外日期。</li>
+      <li><b>新增封鎖：</b>選日期、時間、空間（不選＝全館）與原因，按「+ 新增封鎖」。</li>
+      <li><b>編輯／刪除：</b>列表每筆右側的按鈕。</li>
+      <li><b>搜尋／篩選：</b>上方可依日期區間查詢，也可用關鍵字搜尋空間或原因。</li>
+    </ul>`,
+  lineusers: `
+    <p><b>用途：</b>管理加入官方帳號的 LINE 用戶，並可發送廣播。</p>
+    <ul>
+      <li><b>新增：</b>用戶加官方帳號好友或用 LINE 登入網站時會自動加入；也可用「＋ 新增」手動輸入 LINE userId。</li>
+      <li><b>編輯：</b>可修改顯示名稱與綁定手機。</li>
+      <li><b>設為管理員：</b>管理員的 LINE 會收到每一筆新預約通知。</li>
+      <li><b>刪除、搜尋、篩選：</b>依名稱或手機搜尋，依類型（管理員／一般）篩選。</li>
+      <li><b>廣播訊息：</b>發送給所有 LINE 用戶，請謹慎使用。</li>
+    </ul>`,
+  members: `
+    <p><b>用途：</b>管理網站會員帳號。</p>
+    <ul>
+      <li><b>新增：</b>「＋ 新增會員」，Email 與手機至少填一項；密碼可留空（會員可用忘記密碼或 LINE 登入）。</li>
+      <li><b>搜尋／篩選：</b>依姓名、Email、手機搜尋，依狀態篩選。</li>
+      <li><b>編輯：</b>修改姓名、聯絡方式、密碼；可開放「會員專區」、設定鼎極卡折扣。</li>
+      <li><b>停用／刪除：</b>停用後該會員無法登入與預約；刪除無法復原。</li>
+      <li><b>會員資料欄位顯示設定：</b>控制前台會員資料頁要顯示哪些欄位。</li>
+    </ul>`,
+  tier: `
+    <p><b>用途：</b>設定會員等級（白卡／綠卡／黑卡）的升等門檻、點數回饋、入會禮、生日禮與條款文字。</p>
+    <ul>
+      <li>每個區塊直接修改數值或文字，最後按「儲存所有變更」。</li>
+      <li>升等提示文字可用 {gf}、{bf} 自動帶入綠卡、黑卡門檻。</li>
+    </ul>`,
+  redemption: `
+    <p><b>用途：</b>管理點數可兌換的商品與兌換紀錄。</p>
+    <ul>
+      <li><b>新增／編輯／刪除商品：</b>「＋ 新增商品」，設定名稱、所需點數、庫存與圖片；列表右側可編輯或刪除。</li>
+      <li><b>兌換紀錄：</b>可搜尋會員、依狀態篩選，並更新處理狀態。</li>
+    </ul>`,
+  coupons: `
+    <p><b>用途：</b>建立與發放優惠券。</p>
+    <ul>
+      <li><b>新增：</b>「＋ 新增優惠券」，設定優惠碼、折扣（金額或百分比）、低消、使用次數、有效期間與適用條件。</li>
+      <li><b>編輯／刪除：</b>列表右側按鈕。停用的優惠券前台無法使用。</li>
+      <li><b>發放：</b>「📨 發放給所有會員」會把優惠券放進每位會員的帳戶。</li>
+      <li><b>搜尋／篩選：</b>依名稱或代碼搜尋，依狀態、類型篩選。</li>
+    </ul>`,
+  points: `
+    <p><b>用途：</b>查看與調整會員點數。</p>
+    <ul>
+      <li><b>手動調整：</b>輸入會員與點數（正數加點、負數扣點）及原因，按「調整」。</li>
+      <li><b>點數明細：</b>可搜尋會員、依類型與日期篩選。</li>
+    </ul>
+    <p class="help-note">點數明細是帳務紀錄，建議用「手動調整」補正。必要時超級管理員可刪除單筆明細，刪除會同時從會員餘額沖回該筆點數。</p>`,
+  consumption: `
+    <p><b>用途：</b>依期間統計營收與消費明細（資料來自預約）。</p>
+    <ul>
+      <li><b>篩選：</b>選擇開始／結束日期與狀態。</li>
+      <li><b>搜尋：</b>用上方搜尋框找姓名、空間或編號。</li>
+      <li>要修改或刪除消費，請到「預約管理」處理該筆預約。</li>
+    </ul>`,
+  scan: `
+    <p><b>用途：</b>客人到店消費時，掃會員條碼累積點數。</p>
+    <ul>
+      <li><b>登記消費：</b>掃描或輸入會員卡號，按「查詢」確認會員，輸入消費金額後按「✅ 確認累點」。</li>
+      <li><b>累點設定：</b>設定每多少元累積 1 點，按「儲存」。</li>
+      <li><b>掃碼紀錄：</b>可搜尋與重新整理。</li>
+    </ul>`,
+  chat: `
+    <p><b>用途：</b>查看網站聊天助理的對話，必要時由真人接手。</p>
+    <ul>
+      <li><b>篩選：</b>「進行中」「已結束」切換，並可用搜尋框找訪客名稱或內容。</li>
+      <li><b>回覆：</b>點左側對話，在右側輸入訊息。「切換真人」後 AI 會暫停回覆。</li>
+      <li><b>結束／刪除：</b>「結束對話」移到已結束；「刪除」會永久移除該對話與訊息。</li>
+    </ul>`,
+  lineqa: `
+    <p><b>用途：</b>設定關鍵字自動回覆，LINE 機器人與網站聊天助理共用。</p>
+    <ul>
+      <li><b>新增：</b>在「新增 Q&A 自動回覆」填關鍵字（逗號分隔）與回覆內容，按「+ 新增」。也可從「範例 Q&A」套用。</li>
+      <li><b>編輯／停用／刪除：</b>列表右側按鈕。</li>
+      <li><b>搜尋／篩選：</b>依關鍵字或內容搜尋，依啟用狀態篩選。</li>
+    </ul>`,
+  linecontent: `
+    <p><b>用途：</b>修改 LINE 官方帳號自動傳送的訊息文字（歡迎訊息、選單、預約流程提示）。</p>
+    <ul><li>改完各區塊後按「儲存」，之後的 LINE 訊息就會使用新文字。</li></ul>`,
+  payment: `
+    <p><b>用途：</b>設定付款方式、付款規則與退款政策。</p>
+    <ul>
+      <li><b>付款方式：</b>勾選要開放的方式，按「儲存設定」。</li>
+      <li><b>付款規則：</b>「＋ 新增規則」新增；每條規則可編輯或移除。</li>
+      <li><b>退款政策：</b>填寫後按「儲存付款設定」。</li>
+    </ul>`,
+  accounts: `
+    <p><b>用途：</b>管理可以登入後台的員工帳號與權限。</p>
+    <ul>
+      <li><b>新增：</b>「＋ 新增帳號」，設定帳號、密碼、角色與可使用的模組。</li>
+      <li><b>編輯／停用／刪除：</b>列表右側按鈕。離職員工建議先停用。</li>
+      <li><b>搜尋／篩選：</b>依帳號或名稱搜尋，依角色、狀態篩選。</li>
+    </ul>`,
+  logs: `
+    <p><b>用途：</b>查看後台登入紀錄，確認帳號安全。</p>
+    <ul>
+      <li><b>搜尋／篩選：</b>依帳號、成功／失敗、日期區間。</li>
+      <li>若看到不認識的 IP 或大量失敗，請盡快更改密碼。</li>
+    </ul>
+    <p class="help-note">登入紀錄是安全稽核資料，只有超級管理員能刪除（單筆或「批次刪除」某日期之前的紀錄）。</p>`,
+};
+
+(function injectStyles() {
+  const st = document.createElement('style');
+  st.textContent = `
+    .help-box { background:#fffdf6; border:1px solid #eadfc7; border-radius:10px; margin-bottom:18px; font-size:13px; color:#4a4a4a; }
+    .help-box > summary { cursor:pointer; padding:11px 16px; font-weight:600; color:#8e6a25; list-style:none; display:flex; align-items:center; gap:8px; }
+    .help-box > summary::-webkit-details-marker { display:none; }
+    .help-box > summary::before { content:'?'; display:inline-flex; width:18px; height:18px; border-radius:50%; background:#b8965a; color:#fff; font-size:12px; align-items:center; justify-content:center; }
+    .help-box > summary::after { content:'展開 ▾'; margin-left:auto; font-weight:400; font-size:12px; color:#999; }
+    .help-box[open] > summary::after { content:'收合 ▴'; }
+    .help-body { padding:0 18px 14px 42px; line-height:1.8; }
+    .help-body ul { margin:4px 0 4px 18px; } .help-body p { margin:4px 0; }
+    .help-note { color:#8a6d2b; background:#fbf3e2; padding:6px 10px; border-radius:6px; margin-top:6px !important; }
+    .lt-bar { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:12px; }
+    .lt-bar input, .lt-bar select { font-size:13px; padding:6px 10px; border:1px solid #ddd; border-radius:6px; background:#fff; }
+    .lt-bar input { min-width:200px; }
+    .lt-count { font-size:12px; color:#999; }
+    .xm-overlay { position:fixed; inset:0; background:rgba(0,0,0,.45); z-index:3000; display:flex; align-items:center; justify-content:center; padding:20px; }
+    .xm-box { background:#fff; border-radius:12px; width:100%; max-width:520px; max-height:90vh; overflow:auto; box-shadow:0 20px 50px rgba(0,0,0,.25); }
+    .xm-head { padding:16px 20px; border-bottom:1px solid #eee; font-weight:700; font-size:16px; display:flex; justify-content:space-between; align-items:center; }
+    .xm-body { padding:18px 20px; display:grid; grid-template-columns:1fr 1fr; gap:12px 14px; }
+    .xm-body label { display:flex; flex-direction:column; gap:4px; font-size:12px; color:#777; }
+    .xm-body label.full { grid-column:1/-1; }
+    .xm-body input, .xm-body select, .xm-body textarea { font-size:14px; padding:8px 10px; border:1px solid #ddd; border-radius:6px; font-family:inherit; }
+    .xm-err { grid-column:1/-1; color:#c44b3a; font-size:13px; display:none; }
+    .xm-foot { padding:14px 20px; border-top:1px solid #eee; display:flex; justify-content:flex-end; gap:8px; }
+    @media (max-width:600px){ .xm-body { grid-template-columns:1fr; } .help-body { padding-left:18px; } }
+  `;
+  document.head.appendChild(st);
+})();
+
+function injectHelp() {
+  Object.entries(ADMIN_HELP).forEach(([id, html]) => {
+    const page = document.getElementById('page-' + id);
+    if (!page || page.querySelector(':scope > .help-box')) return;
+    const d = document.createElement('details');
+    d.className = 'help-box';
+    d.innerHTML = `<summary>操作說明</summary><div class="help-body">${html}</div>`;
+    page.insertBefore(d, page.firstChild);
+  });
+}
+
+// ══════════════════════════════════════════════
+// 2. 清單搜尋／篩選（前端即時過濾，清單重新載入後自動套用）
+// ══════════════════════════════════════════════
+function addListTools({ containerId, mountBefore, itemSelector, groupSelector, placeholder, filters = [] }) {
+  const box = document.getElementById(containerId);
+  if (!box || box.dataset.ltReady) return;
+  box.dataset.ltReady = '1';
+  const bar = document.createElement('div');
+  bar.className = 'lt-bar';
+  bar.innerHTML = `<input type="search" placeholder="${placeholder || '搜尋…'}">` +
+    filters.map((f, i) => `<select data-i="${i}">${f.options.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>`).join('') +
+    `<button type="button" class="btn btn-outline btn-sm">清除</button><span class="lt-count"></span>`;
+  const anchor = (mountBefore && document.querySelector(mountBefore)) || box;
+  anchor.parentNode.insertBefore(bar, anchor);
+  const input = bar.querySelector('input'), sels = [...bar.querySelectorAll('select')], cnt = bar.querySelector('.lt-count');
+  const apply = () => {
+    const q = input.value.trim().toLowerCase();
+    let shown = 0, total = 0;
+    box.querySelectorAll(itemSelector).forEach(el => {
+      const t = el.textContent.toLowerCase();
+      let ok = !q || t.includes(q);
+      sels.forEach(s => { if (ok && s.value) ok = t.includes(s.value.toLowerCase()); });
+      el.style.display = ok ? '' : 'none';
+      total++; if (ok) shown++;
+    });
+    if (groupSelector) box.querySelectorAll(groupSelector).forEach(g => {
+      g.style.display = [...g.querySelectorAll(itemSelector)].some(r => r.style.display !== 'none') ? '' : 'none';
+    });
+    cnt.textContent = (q || sels.some(s => s.value)) && total ? `顯示 ${shown} / ${total} 筆` : '';
+  };
+  input.addEventListener('input', apply);
+  sels.forEach(s => s.addEventListener('change', apply));
+  bar.querySelector('button').onclick = () => { input.value = ''; sels.forEach(s => s.value = ''); apply(); };
+  new MutationObserver(apply).observe(box, { childList: true, subtree: true });
+}
+
+function setupListTools() {
+  addListTools({ containerId: 'blList', itemSelector: '.bl-row', groupSelector: '.bl-group', placeholder: '搜尋空間、原因、時間…' });
+  addListTools({ containerId: 'accountList', itemSelector: 'tbody tr', placeholder: '搜尋帳號或名稱…' });
+  addListTools({ containerId: 'chat-session-list', itemSelector: ':scope > div[onclick]', placeholder: '搜尋訪客或訊息…' });
+  addListTools({ containerId: 'cons-tbody', mountBefore: '#page-consumption table', itemSelector: 'tr', placeholder: '搜尋姓名、空間、編號…' });
+  addListTools({ containerId: 'qa-list', itemSelector: ':scope > div', placeholder: '搜尋關鍵字或回覆內容…',
+    filters: [{ options: [['', '全部狀態'], ['啟用中', '啟用中'], ['已停用', '已停用']] }] });
+}
+
+// ══════════════════════════════════════════════
+// 3. 通用表單視窗
+// ══════════════════════════════════════════════
+function xmEsc(v) { return String(v ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;'); }
+function openFormModal({ title, fields, submitText = '儲存', onSubmit }) {
+  const ov = document.createElement('div');
+  ov.className = 'xm-overlay';
+  ov.innerHTML = `<div class="xm-box"><div class="xm-head">${xmEsc(title)}<button type="button" class="btn btn-outline btn-sm" data-x>×</button></div>
+    <div class="xm-body">${fields.map(f => {
+      const req = f.required ? ' *' : '';
+      let ctl;
+      if (f.type === 'select') ctl = `<select name="${f.key}">${f.options.map(([v, l]) => `<option value="${xmEsc(v)}" ${String(v) === String(f.value ?? '') ? 'selected' : ''}>${xmEsc(l)}</option>`).join('')}</select>`;
+      else if (f.type === 'textarea') ctl = `<textarea name="${f.key}" rows="3" placeholder="${xmEsc(f.placeholder)}">${xmEsc(f.value)}</textarea>`;
+      else ctl = `<input name="${f.key}" type="${f.type || 'text'}" value="${xmEsc(f.value)}" placeholder="${xmEsc(f.placeholder)}" ${f.type === 'time' ? 'step="1800"' : ''}>`;
+      return `<label class="${f.full ? 'full' : ''}">${xmEsc(f.label)}${req}${ctl}</label>`;
+    }).join('')}<div class="xm-err"></div></div>
+    <div class="xm-foot"><button type="button" class="btn btn-outline" data-x>取消</button><button type="button" class="btn btn-primary" data-ok>${xmEsc(submitText)}</button></div></div>`;
+  document.body.appendChild(ov);
+  const close = () => ov.remove();
+  ov.querySelectorAll('[data-x]').forEach(b => b.onclick = close);
+  ov.addEventListener('click', e => { if (e.target === ov) close(); });
+  const err = ov.querySelector('.xm-err');
+  ov.querySelector('[data-ok]').onclick = async (e) => {
+    const vals = {};
+    ov.querySelectorAll('[name]').forEach(el => vals[el.name] = el.value.trim());
+    const miss = fields.find(f => f.required && !vals[f.key]);
+    if (miss) { err.textContent = `請填寫「${miss.label}」`; err.style.display = 'block'; return; }
+    e.target.disabled = true;
+    const msg = await onSubmit(vals);
+    e.target.disabled = false;
+    if (msg) { err.textContent = msg; err.style.display = 'block'; } else close();
+  };
+}
+async function xmJSON(url, method, body) {
+  const res = await fetch(url, { method, headers: { ...H, 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+  let d = {}; try { d = await res.json(); } catch {}
+  return res.ok ? null : (d.error || '操作失敗，請稍後再試');
+}
+async function xmRoomOptions(withAll) {
+  let rooms = (typeof allRooms !== 'undefined' && allRooms.length) ? allRooms : [];
+  if (!rooms.length) { try { rooms = await (await fetch('/admin/api/rooms', { headers: H })).json(); } catch {} }
+  return (withAll ? [['', '全館']] : []).concat(rooms.map(r => [r.id, r.name]));
+}
+
+// ══════════════════════════════════════════════
+// 4. 補齊的新增／編輯／刪除
+// ══════════════════════════════════════════════
+async function openNewBookingModal() {
+  const rooms = await xmRoomOptions(false);
+  if (!rooms.length) { toast('請先新增空間', 'error'); return; }
+  const today = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
+  openFormModal({
+    title: '新增預約', submitText: '建立預約',
+    fields: [
+      { key: 'room_id', label: '空間', type: 'select', options: rooms, required: true, full: true },
+      { key: 'date', label: '日期', type: 'date', value: today, required: true },
+      { key: 'status', label: '狀態', type: 'select', options: [['confirmed', '已確認'], ['pending', '待審核']] },
+      { key: 'start_time', label: '開始時間', type: 'time', value: '09:00', required: true },
+      { key: 'end_time', label: '結束時間', type: 'time', value: '12:00', required: true },
+      { key: 'name', label: '聯絡人姓名', required: true },
+      { key: 'phone', label: '手機', type: 'tel', required: true },
+      { key: 'email', label: 'Email', type: 'email', full: true },
+      { key: 'total_price', label: '金額（留空自動計算）', type: 'number' },
+      { key: 'attendees', label: '人數', type: 'number', value: '1' },
+      { key: 'note', label: '備註', type: 'textarea', full: true },
+    ],
+    onSubmit: async v => {
+      const err = await xmJSON('/admin/api/bookings', 'POST', { ...v, room_id: +v.room_id, attendees: +v.attendees || 1 });
+      if (!err) { toast('預約已建立'); if (typeof loadBookings === 'function') loadBookings(); }
+      return err;
+    },
+  });
+}
+
+function openNewMemberModal() {
+  openFormModal({
+    title: '新增會員', submitText: '建立會員',
+    fields: [
+      { key: 'name', label: '姓名', required: true, full: true },
+      { key: 'email', label: 'Email', type: 'email' },
+      { key: 'phone', label: '手機', type: 'tel' },
+      { key: 'password', label: '密碼（選填，至少 6 碼）', type: 'password', full: true, placeholder: '留空則會員需用忘記密碼或 LINE 登入' },
+    ],
+    onSubmit: async v => {
+      if (!v.email && !v.phone) return 'Email 與手機至少填一項';
+      const err = await xmJSON('/admin/api/members', 'POST', v);
+      if (!err) { toast('會員已建立'); if (typeof loadMembers === 'function') loadMembers(); if (typeof loadMemberStats === 'function') loadMemberStats(); }
+      return err;
+    },
+  });
+}
+
+async function editBlockedSlot(id) {
+  const s = (window._blSlots || []).find(x => x.id === id);
+  if (!s) { toast('找不到此封鎖時段，請重新整理', 'error'); return; }
+  const rooms = await xmRoomOptions(true);
+  openFormModal({
+    title: '編輯封鎖時段',
+    fields: [
+      { key: 'date', label: '日期', type: 'date', value: s.date, required: true },
+      { key: 'room_id', label: '空間', type: 'select', options: rooms, value: s.room_id ?? '' },
+      { key: 'start_time', label: '開始', type: 'time', value: s.start_time, required: true },
+      { key: 'end_time', label: '結束', type: 'time', value: s.end_time, required: true },
+      { key: 'reason', label: '原因', value: s.reason || '', full: true },
+    ],
+    onSubmit: async v => {
+      const err = await xmJSON(`/admin/api/blocked-slots/${id}`, 'PUT', { ...v, room_id: v.room_id ? +v.room_id : null });
+      if (!err) { toast('已更新'); loadBlockedSlots(); }
+      return err;
+    },
+  });
+}
+
+function editLineUser(uid) {
+  const u = (typeof _allLineUsers !== 'undefined' ? _allLineUsers : []).find(x => x.line_user_id === uid);
+  if (!u) { toast('找不到此用戶，請重新整理', 'error'); return; }
+  openFormModal({
+    title: '編輯 LINE 用戶',
+    fields: [
+      { key: 'display_name', label: '顯示名稱', value: u.display_name || '', full: true },
+      { key: 'phone', label: '綁定手機', type: 'tel', value: u.phone || '', full: true },
+    ],
+    onSubmit: async v => {
+      const err = await xmJSON(`/admin/api/line-users/${encodeURIComponent(uid)}`, 'PATCH', v);
+      if (!err) { toast('已更新'); loadLineUsers(); }
+      return err;
+    },
+  });
+}
+
+async function deleteChatSession(sid) {
+  if (!confirm('確定刪除這段對話？所有訊息將一併刪除，無法復原。')) return;
+  const err = await xmJSON(`/admin/api/chat/sessions/${sid}`, 'DELETE');
+  if (err) { toast(err, 'error'); return; }
+  toast('對話已刪除');
+  if (typeof _activeChatSessionId !== 'undefined' && _activeChatSessionId === sid) { location.reload(); return; }
+  loadChatSessions();
+}
+
+// ── 超級管理員：刪除點數明細／登入紀錄；手動新增 LINE 用戶 ──
+async function deletePointTx(id) {
+  if (!confirm('確定刪除這筆點數明細？\n刪除後會同時從會員點數餘額沖回這筆點數。')) return;
+  const err = await xmJSON(`/admin/api/points/transactions/${id}`, 'DELETE');
+  if (err) { toast(err, 'error'); return; }
+  toast('已刪除並沖回點數');
+  if (typeof loadPointsPage === 'function') loadPointsPage(); else location.reload();
+}
+async function deleteLoginLog(id) {
+  if (!confirm('確定刪除這筆登入紀錄？')) return;
+  const err = await xmJSON(`/admin/api/login-logs/${id}`, 'DELETE');
+  if (err) { toast(err, 'error'); return; }
+  toast('已刪除'); loadLoginLogs();
+}
+function openBulkDeleteLogs() {
+  openFormModal({
+    title: '批次刪除登入紀錄', submitText: '刪除',
+    fields: [{ key: 'before', label: '刪除此日期之前的所有紀錄', type: 'date', required: true, full: true }],
+    onSubmit: async v => {
+      if (!confirm(`確定刪除 ${v.before} 之前的所有登入紀錄？無法復原。`)) return '已取消';
+      const res = await fetch('/admin/api/login-logs/bulk-delete', { method: 'POST', headers: { ...H, 'Content-Type': 'application/json' }, body: JSON.stringify({ before: v.before }) });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) return d.error || '刪除失敗';
+      toast(`已刪除 ${d.deleted} 筆`); loadLoginLogs();
+    },
+  });
+}
+function openNewLineUserModal() {
+  openFormModal({
+    title: '新增 LINE 用戶', submitText: '新增',
+    fields: [
+      { key: 'line_user_id', label: 'LINE userId（U 開頭 33 碼）', required: true, full: true, placeholder: 'Uxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx' },
+      { key: 'display_name', label: '顯示名稱' },
+      { key: 'phone', label: '綁定手機', type: 'tel' },
+    ],
+    onSubmit: async v => {
+      const err = await xmJSON('/admin/api/line-users', 'POST', v);
+      if (!err) { toast('已新增'); loadLineUsers(); }
+      return err;
+    },
+  });
+}
+async function detectSuperadmin() {
+  try {
+    const me = await (await fetch('/admin/api/me', { headers: H })).json();
+    window._isSuper = me.role === 'superadmin';
+  } catch { window._isSuper = false; }
+  if (window._isSuper) {
+    const lh = document.querySelector('#page-logs .card-head > div:last-child');
+    if (lh && !lh.querySelector('[data-xl]')) lh.insertAdjacentHTML('beforeend', '<button class="btn btn-sm" data-xl style="background:var(--red-light);color:var(--red);" onclick="openBulkDeleteLogs()">批次刪除</button>');
+  }
+}
+
+function addToolbarButtons() {
+  const lu = document.querySelector('#page-lineusers .card-head > div:last-child');
+  if (lu && !lu.querySelector('[data-xlu]')) lu.insertAdjacentHTML('beforeend', '<button class="btn btn-primary btn-sm" data-xlu onclick="openNewLineUserModal()">＋ 新增</button>');
+  const bh = document.querySelector('#page-bookings .card-head');
+  if (bh && !bh.querySelector('[data-xb]')) {
+    bh.style.display = 'flex'; bh.style.justifyContent = 'space-between'; bh.style.alignItems = 'center';
+    bh.insertAdjacentHTML('beforeend', '<button class="btn btn-primary btn-sm" data-xb onclick="openNewBookingModal()">＋ 新增預約</button>');
+  }
+  const ms = document.getElementById('member-search');
+  if (ms && !document.querySelector('[data-xm]')) {
+    ms.parentNode.insertAdjacentHTML('beforeend', '<button class="btn btn-primary btn-sm" data-xm onclick="openNewMemberModal()">＋ 新增會員</button>');
+  }
+}
+
+// ══════════════════════════════════════════════
+// 5. 防呆
+// ══════════════════════════════════════════════
+// (a) 送出資料時暫時停用按鈕，避免連點造成重複新增
+(function guardDoubleSubmit() {
+  const _fetch = window.fetch.bind(window);
+  window.fetch = function (url, opt) {
+    const method = ((opt && opt.method) || 'GET').toUpperCase();
+    const btn = document.activeElement && document.activeElement.tagName === 'BUTTON' ? document.activeElement : null;
+    if (method === 'GET' || !btn || btn.dataset.busy) return _fetch(url, opt);
+    btn.dataset.busy = '1'; btn.disabled = true; btn.style.opacity = '.6';
+    const done = () => { delete btn.dataset.busy; btn.disabled = false; btn.style.opacity = ''; };
+    return _fetch(url, opt).then(r => { done(); if (r.ok) _markSaved(); return r; }, e => { done(); throw e; });
+  };
+})();
+
+// (b) 設定頁有未儲存的變更時，離開前提醒
+const _SETTINGS_PAGES = ['content', 'tier', 'linecontent', 'payment', 'formfields', 'members', 'scan', 'rooms'];
+let _dirty = false;
+function _markSaved() { _dirty = false; }
+document.addEventListener('input', e => {
+  const pg = e.target.closest && e.target.closest('.page');
+  if (pg && _SETTINGS_PAGES.includes(pg.id.replace('page-', '')) && !e.target.closest('.lt-bar') && e.target.type !== 'search'
+      && !/search|fil-|filter/i.test(e.target.id || '')) _dirty = true;
+}, true);
+window.addEventListener('beforeunload', e => { if (_dirty) { e.preventDefault(); e.returnValue = ''; } });
+(function guardPageSwitch() {
+  if (typeof showPage !== 'function') return;
+  const _sp = showPage;
+  window.showPage = function (id, el) {
+    if (_dirty && !confirm('這一頁有尚未儲存的變更，確定要離開嗎？')) return;
+    _dirty = false;
+    return _sp(id, el);
+  };
+})();
+
+// (c) 數字欄位不可輸入負數；日期欄位提醒過去日期
+document.addEventListener('change', e => {
+  const t = e.target;
+  if (t.type === 'number' && t.value !== '' && Number(t.value) < 0 && !t.closest('#page-points')) {
+    toast('此欄位不可為負數', 'error'); t.value = 0;
+  }
+}, true);
+
+function adminExtrasInit() {
+  injectHelp();
+  setupListTools();
+  addToolbarButtons();
+  detectSuperadmin();
+}
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', adminExtrasInit);
+else adminExtrasInit();

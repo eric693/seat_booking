@@ -21,6 +21,7 @@ const ADMIN_HELP = {
       <li><b>篩選：</b>依日期、狀態（待審核／已確認／已完成／已取消）、空間。按「清除」回到全部。</li>
       <li><b>審核／完成／取消／編輯／刪除：</b>使用每筆右側的按鈕。取消後時段會釋出給其他客人。</li>
       <li><b>匯出：</b>「⬇ 匯出 Excel」會匯出目前篩選後的結果。</li>
+      <li><b>付款：</b>開啟線上付款時，金額下方會顯示「待付款／已付款」；現場收現金可按「標記已付款」，退款後按「標記退款」。</li>
     </ul>
     <p class="help-note">時段制預約（早／午／晚）會在備註顯示「[時段] …」與套用的組合優惠。</p>`,
   rooms: `
@@ -38,6 +39,8 @@ const ADMIN_HELP = {
       <li><b>時段方案：</b>設定早／午／晚等時段的時間與價格，以及組合優惠價（例：早＋午 $250）。結束時間早於開始代表跨日（18:00–02:00）。</li>
       <li><b>會員專區顯示設定：</b>每個區塊可設「所有人／僅指定會員／隱藏」。</li>
       <li><b>預約提示訊息：</b>可自訂預約失敗時跳出的文字，{start}、{min} 等會自動帶入。</li>
+      <li><b>預約自動化：</b>可設定新預約自動確認、使用前一天自動提醒（LINE＋Email）與提醒內容。</li>
+      <li><b>SEO 與隱私權政策：</b>設定搜尋／分享顯示的說明與圖片，並編輯隱私權政策內容。</li>
     </ul>`,
   photos: `
     <p><b>用途：</b>管理各空間的照片（每間最多 5 張）。</p>
@@ -141,7 +144,8 @@ const ADMIN_HELP = {
     <p><b>用途：</b>修改 LINE 官方帳號自動傳送的訊息文字（歡迎訊息、選單、預約流程提示）。</p>
     <ul><li>改完各區塊後按「儲存」，之後的 LINE 訊息就會使用新文字。</li></ul>`,
   payment: `
-    <p><b>用途：</b>設定付款方式、付款規則與退款政策。</p>
+    <p><b>用途：</b>設定線上付款（綠界）、付款方式、付款規則與退款政策。</p>
+    <p><b>線上付款：</b>最上方「線上付款（綠界 ECPay）」開啟後，客人預約完需在期限內付款，逾期自動取消；可選全額或只收訂金。</p>
     <ul>
       <li><b>付款方式：</b>勾選要開放的方式，按「儲存設定」。</li>
       <li><b>付款規則：</b>「＋ 新增規則」新增；每條規則可編輯或移除。</li>
@@ -159,6 +163,7 @@ const ADMIN_HELP = {
     <ul>
       <li><b>搜尋／篩選：</b>依帳號、成功／失敗、日期區間。</li>
       <li>若看到不認識的 IP 或大量失敗，請盡快更改密碼。</li>
+      <li><b>後台操作紀錄（頁面下方）：</b>每位員工在後台的新增、修改、刪除都會記錄（密碼類內容自動遮蔽），可依帳號、動作、日期查詢。</li>
     </ul>
     <p class="help-note">登入紀錄是安全稽核資料，只有超級管理員能刪除（單筆或「批次刪除」某日期之前的紀錄）。</p>`,
 };
@@ -487,7 +492,9 @@ window.addEventListener('beforeunload', e => { if (_dirty) { e.preventDefault();
   window.showPage = function (id, el) {
     if (_dirty && !confirm('這一頁有尚未儲存的變更，確定要離開嗎？')) return;
     _dirty = false;
-    return _sp(id, el);
+    const r = _sp(id, el);
+    if (id === 'logs' && typeof loadAuditLogs === 'function') loadAuditLogs();   // 每次進入都顯示最新操作紀錄
+    return r;
   };
 })();
 
@@ -499,11 +506,153 @@ document.addEventListener('change', e => {
   }
 }, true);
 
+// ══════════════════════════════════════════════
+// 6. 付款狀態（預約列表）
+// ══════════════════════════════════════════════
+const _PAY_LABEL = { unpaid: ['待付款', '#fbf1dc', '#8e6a25'], paid: ['已付款', '#e8f2e6', '#2e7d32'],
+                     refunded: ['已退款', '#eee', '#666'], expired: ['逾期未付', '#fdecea', '#c62828'] };
+function payBadge(b) {
+  const l = _PAY_LABEL[b.payment_status]; if (!l) return '';
+  return `<br><span style="display:inline-block;margin-top:3px;font-size:11px;padding:1px 7px;border-radius:8px;background:${l[1]};color:${l[2]};">${l[0]}${b.payment_amount ? ' $' + b.payment_amount.toLocaleString() : ''}</span>`;
+}
+function payActionBtn(b) {
+  if (b.status === 'cancelled') return '';
+  if (b.payment_status === 'paid') return `<button class="btn btn-outline btn-sm" onclick="setPayment(${b.id},'refunded')">標記退款</button>`;
+  return `<button class="btn btn-outline btn-sm" onclick="setPayment(${b.id},'paid')">標記已付款</button>`;
+}
+async function setPayment(id, status) {
+  const msg = status === 'paid' ? '確定標記為「已付款」？（例如現場收現金）待審核的預約會一併確認。' : '確定標記為「已退款」？（請先在綠界後台完成退款）';
+  if (!confirm(msg)) return;
+  const err = await xmJSON(`/admin/api/bookings/${id}/payment`, 'POST', { status });
+  if (err) { toast(err, 'error'); return; }
+  toast('已更新付款狀態'); if (typeof loadBookings === 'function') loadBookings();
+}
+
+// ══════════════════════════════════════════════
+// 7. 設定卡片（直接存到網站設定）
+// ══════════════════════════════════════════════
+async function settingsCard({ page, title, intro, fields, before }) {
+  const host = document.getElementById('page-' + page);
+  if (!host || host.querySelector(`[data-card="${title}"]`)) return;
+  const card = document.createElement('div');
+  card.className = 'card'; card.dataset.card = title; card.style.marginBottom = '20px';
+  card.innerHTML = `<div class="card-head"><div class="card-title">${title}</div><button class="btn btn-primary btn-sm" data-save>儲存</button></div>
+    <div class="card-body"><div class="sc-intro" style="font-size:13px;color:var(--ink-60);margin-bottom:14px;line-height:1.7;">${intro || ''}</div>
+    <div class="sc-fields" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:14px;"></div></div>`;
+  const anchor = before ? host.querySelector(before) : null;
+  if (anchor) host.insertBefore(card, anchor); else host.appendChild(card);
+  let data = {};
+  try { data = await (await fetch('/admin/api/site-content')).json(); } catch {}
+  const box = card.querySelector('.sc-fields');
+  for (const f of fields) {
+    let val = data[f.key] ?? '';
+    if (val === '' && f.load) val = await f.load();
+    if (val === '' && f.default !== undefined) val = f.default;
+    const id = 'sc-' + f.key, full = f.full ? 'grid-column:1/-1;' : '';
+    let ctl;
+    if (f.type === 'switch') ctl = `<label style="display:flex;gap:8px;align-items:center;cursor:pointer;font-size:14px;"><input type="checkbox" id="${id}" ${String(val) === '1' ? 'checked' : ''} style="width:18px;height:18px;accent-color:var(--teal);">${f.label}</label>`;
+    else if (f.type === 'select') ctl = `<label style="font-size:12px;color:var(--ink-60);">${f.label}<select id="${id}" class="finput" style="margin-top:4px;">${f.options.map(([v, l]) => `<option value="${v}" ${String(val) === String(v) ? 'selected' : ''}>${l}</option>`).join('')}</select></label>`;
+    else if (f.type === 'textarea') ctl = `<label style="font-size:12px;color:var(--ink-60);">${f.label}<textarea id="${id}" class="finput" rows="${f.rows || 4}" style="margin-top:4px;resize:vertical;">${xmEsc(val)}</textarea></label>`;
+    else ctl = `<label style="font-size:12px;color:var(--ink-60);">${f.label}<input id="${id}" class="finput" type="${f.type || 'text'}" value="${xmEsc(val)}" ${f.type === 'number' ? 'min="0"' : ''} placeholder="${xmEsc(f.placeholder || '')}" style="margin-top:4px;"></label>`;
+    box.insertAdjacentHTML('beforeend', `<div style="${full}">${ctl}${f.hint ? `<div style="font-size:11px;color:var(--ink-60);margin-top:4px;line-height:1.6;">${f.hint}</div>` : ''}</div>`);
+  }
+  card.querySelector('[data-save]').onclick = async () => {
+    const payload = {};
+    for (const f of fields) {
+      const el = document.getElementById('sc-' + f.key);
+      payload[f.key] = f.type === 'switch' ? (el.checked ? '1' : '0') : el.value.trim();
+      if (f.type === 'number' && payload[f.key] !== '' && (isNaN(+payload[f.key]) || +payload[f.key] < (f.min ?? 0) || +payload[f.key] > (f.max ?? 1e9)))
+        { toast(`「${f.label}」請填 ${f.min ?? 0}～${f.max ?? ''} 的數字`, 'error'); return; }
+    }
+    const err = await xmJSON('/admin/api/site-content', 'POST', payload);
+    if (err) toast(err, 'error'); else { toast('已儲存'); if (typeof _markSaved === 'function') _markSaved(); }
+  };
+}
+
+async function setupSettingsCards() {
+  let pay = {};
+  try { pay = await (await fetch('/admin/api/payment-status')).json(); } catch {}
+  settingsCard({
+    page: 'payment', title: '線上付款（綠界 ECPay）',
+    intro: (pay.test_mode ? '<span style="background:#fff4e5;color:#8e6a25;padding:3px 8px;border-radius:6px;">目前為「測試模式」（綠界測試商店，不會真的扣款）。正式收款請提供綠界商店代號與金鑰給系統管理員設定。</span><br>' : '<span style="background:#e8f5e9;color:#2e7d32;padding:3px 8px;border-radius:6px;">正式收款中（商店代號 ' + (pay.merchant_id || '') + '）</span><br>') +
+      '開啟後，客人預約完會先前往綠界付款，付款完成才成立並發送確認通知；逾期未付款自動取消並釋出時段。現場收現金的預約可在「預約管理」按「標記已付款」。',
+    before: ':scope > .card',
+    fields: [
+      { key: 'payment_online_enabled', label: '開啟線上付款', type: 'switch', default: '0', full: true },
+      { key: 'payment_amount_mode', label: '收款方式', type: 'select', options: [['full', '全額付款'], ['deposit', '只收訂金']], default: 'full' },
+      { key: 'payment_deposit_percent', label: '訂金比例（%）', type: 'number', default: '30', min: 1, max: 100, hint: '收款方式為「只收訂金」時使用' },
+      { key: 'payment_timeout_minutes', label: '付款期限（分鐘）', type: 'number', default: '30', min: 10, max: 1440, hint: '超過期限未付款會自動取消預約' },
+      { key: 'payment_choose', label: '付款方式', type: 'select', options: [['Credit', '信用卡'], ['ALL', '全部（信用卡、ATM、超商代碼等）']], default: 'Credit', hint: 'ATM／超商代碼需較長付款期限' },
+    ],
+  });
+  settingsCard({
+    page: 'content', title: '預約自動化',
+    intro: '設定新預約是否直接成立，以及使用前一天自動提醒客人（LINE＋Email）。',
+    before: ':scope > .help-box + *',
+    fields: [
+      { key: 'auto_confirm', label: '新預約自動確認（不需人工審核）', type: 'switch', default: '0', full: true, hint: '開啟線上付款時，以「付款完成」為準自動確認' },
+      { key: 'reminder_enabled', label: '使用前一天自動提醒', type: 'switch', default: '1', full: true, hint: '每天上午 10 點寄出隔天預約的提醒' },
+      { key: 'reminder_text', label: '提醒內容', type: 'textarea', full: true, rows: 4,
+        default: '【預約提醒】您明天（{date}）有一筆預約：\n{room}｜{time}\n預約編號：{number}\n如需取消請提前告知，期待您的光臨！',
+        hint: '可用變數：{name} 姓名、{date} 日期、{room} 空間、{time} 時段、{number} 預約編號' },
+    ],
+  });
+  settingsCard({
+    page: 'content', title: 'SEO 與隱私權政策',
+    intro: '設定搜尋引擎與分享到 LINE／Facebook 時顯示的說明與圖片，以及網站的隱私權政策內容（<a href="/privacy" target="_blank">查看頁面</a>）。',
+    fields: [
+      { key: 'seo_description', label: '網站說明（搜尋結果／分享卡片，約 50–150 字）', type: 'textarea', rows: 3, full: true, placeholder: '留空則使用 Hero 說明文字' },
+      { key: 'seo_image', label: '分享圖片網址', full: true, placeholder: '留空則使用第一間空間的封面照片' },
+      { key: 'contact_address', label: '地址（顯示於搜尋結果）', full: true },
+      { key: 'privacy_policy', label: '隱私權政策內容', type: 'textarea', rows: 12, full: true,
+        load: async () => { try { return (await (await fetch('/api/privacy')).json()).text; } catch { return ''; } },
+        hint: '可用 {site} 代入網站名稱、{contact} 代入聯絡方式' },
+    ],
+  });
+}
+
+// ══════════════════════════════════════════════
+// 8. 後台操作紀錄
+// ══════════════════════════════════════════════
+function setupAuditCard() {
+  const host = document.getElementById('page-logs');
+  if (!host || host.querySelector('[data-audit]')) return;
+  host.insertAdjacentHTML('beforeend', `<div class="card" data-audit style="margin-top:20px;">
+    <div class="card-head"><div class="card-title">後台操作紀錄</div><button class="btn btn-outline btn-sm" onclick="loadAuditLogs()">重新載入</button></div>
+    <div class="card-body">
+      <div class="lt-bar">
+        <input type="search" id="au-q" placeholder="搜尋動作或內容…" oninput="clearTimeout(window._auT);window._auT=setTimeout(loadAuditLogs,300)">
+        <input type="search" id="au-user" placeholder="帳號" style="min-width:110px;" oninput="clearTimeout(window._auT);window._auT=setTimeout(loadAuditLogs,300)">
+        <select id="au-method" onchange="loadAuditLogs()"><option value="">全部動作</option><option value="POST">新增／執行</option><option value="PUT">修改</option><option value="PATCH">修改（部分）</option><option value="DELETE">刪除</option></select>
+        <input type="date" id="au-from" onchange="loadAuditLogs()"><input type="date" id="au-to" onchange="loadAuditLogs()">
+      </div>
+      <div id="au-list" style="font-size:13px;">載入中…</div>
+    </div></div>`);
+  loadAuditLogs();
+}
+async function loadAuditLogs() {
+  const q = new URLSearchParams();
+  [['q', 'au-q'], ['user', 'au-user'], ['method', 'au-method'], ['from', 'au-from'], ['to', 'au-to']].forEach(([k, id]) => { const v = document.getElementById(id)?.value; if (v) q.set(k, v); });
+  const el = document.getElementById('au-list'); if (!el) return;
+  try {
+    const d = await (await fetch('/admin/api/audit-logs?' + q)).json();
+    el.innerHTML = d.logs && d.logs.length ? `<div style="color:var(--ink-60);margin-bottom:8px;">共 ${d.total} 筆</div><div class="tbl-wrap"><table>
+      <thead><tr><th>時間</th><th>帳號</th><th>動作</th><th>內容</th><th>結果</th><th>IP</th></tr></thead><tbody>` +
+      d.logs.map(l => `<tr><td style="white-space:nowrap;">${l.created_at}</td><td>${xmEsc(l.username)}</td><td style="white-space:nowrap;">${xmEsc(l.action)}</td>
+        <td style="font-size:12px;color:var(--ink-60);max-width:420px;word-break:break-all;">${xmEsc(l.path)}<br>${xmEsc(l.detail)}</td>
+        <td>${l.status < 400 ? '<span style="color:var(--green);">成功</span>' : `<span style="color:var(--red);">失敗 ${l.status}</span>`}</td>
+        <td style="font-family:monospace;font-size:12px;">${xmEsc(l.ip_address)}</td></tr>`).join('') + '</tbody></table></div>'
+      : '<div style="color:var(--ink-60);padding:20px;text-align:center;">沒有符合的紀錄</div>';
+  } catch { el.textContent = '載入失敗'; }
+}
+
 function adminExtrasInit() {
   injectHelp();
   setupListTools();
   addToolbarButtons();
   detectSuperadmin();
+  setupSettingsCards();
+  setupAuditCard();
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', adminExtrasInit);
 else adminExtrasInit();

@@ -14,7 +14,7 @@ import random
 def tw_now():
     """回傳台灣時間（UTC+8）的 naive datetime，用於所有 default 時間欄位"""""
     return datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(hours=8)
-from flask import Flask, request, jsonify, send_from_directory, session, redirect
+from flask import Flask, request, jsonify, send_from_directory, session, redirect, abort
 from flask_sqlalchemy import SQLAlchemy
 from flask_cors import CORS
 from sqlalchemy import func
@@ -39,7 +39,7 @@ app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
 app.config['SQLALCHEMY_ENGINE_OPTIONS'] = {'pool_pre_ping': True, 'pool_recycle': 1800}
 app.config['MAX_CONTENT_LENGTH'] = 16 * 1024 * 1024  # 16MB
 
-UPLOAD_FOLDER = os.path.join(os.path.dirname(__file__), 'static', 'uploads')
+UPLOAD_FOLDER = os.environ.get('UPLOAD_DIR') or os.path.join(os.path.dirname(__file__), 'static', 'uploads')
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 ALLOWED_EXTENSIONS = {'png', 'jpg', 'jpeg', 'gif', 'webp', 'heic', 'heif'}
 _MIME_EXT = {'image/png': 'png', 'image/jpeg': 'jpg', 'image/jpg': 'jpg', 'image/gif': 'gif',
@@ -201,10 +201,20 @@ def reply_line(reply_token: str, messages: list):
 # Gmail + SMS Helpers
 # ─────────────────────────────────────────────
 
+EMAIL_PROVIDER = os.environ.get('EMAIL_PROVIDER', '').strip().lower()   # 'resend' 時優先使用 Resend
+
+
 def send_email(to_addr: str, subject: str, body_html: str) -> bool:
-    """寄送 HTML 信件：Gmail API > Gmail SMTP > SendGrid > Resend。回傳 True 表示成功。"""
+    """寄送 HTML 信件：Gmail API > Gmail SMTP > SendGrid > Resend。回傳 True 表示成功。
+    EMAIL_PROVIDER=resend 時改為優先使用 Resend（需在 Resend 驗證寄件網域），失敗再走原本順序。"""
     if not to_addr:
         return False
+    if EMAIL_PROVIDER == 'resend' and USE_RESEND:
+        try:
+            if _send_via_resend(to_addr, subject, body_html):
+                return True
+        except Exception as _re_err:
+            print(f'[email] Resend 失敗，改用其他方式：{_re_err}')
     if USE_GMAIL_API:
         try:
             _send_via_gmail_api(to_addr, subject, body_html)
@@ -319,7 +329,7 @@ def _send_via_resend(to_addr: str, subject: str, body_html: str) -> bool:
     注意：Resend 免費版 onboarding@resend.dev 只能寄給自己帳號的 email，
     若要寄給任意用戶請設定自訂網域，並在 MAIL_FROM 環境變數填入 your@yourdomain.com。
     """
-    from_addr = MAIL_FROM if MAIL_FROM else 'onboarding@resend.dev'
+    from_addr = os.environ.get('RESEND_FROM') or (MAIL_FROM if MAIL_FROM else 'onboarding@resend.dev')
     try:
         resp = http_requests.post(
             'https://api.resend.com/emails',
@@ -1482,6 +1492,12 @@ class Booking(db.Model):
     note           = db.Column(db.Text)
     line_user_id   = db.Column(db.String(100))   # 綁定 LINE userId
     created_at     = db.Column(db.DateTime, default=tw_now)
+    reminder_sent_at = db.Column(db.DateTime)                  # 前一天提醒已寄出時間
+    payment_status = db.Column(db.String(20), default='')     # ''＝不需線上付款｜unpaid｜paid｜refunded｜expired
+    payment_amount = db.Column(db.Integer, default=0)         # 應付（已付）金額
+    paid_at        = db.Column(db.DateTime)
+    payment_ref    = db.Column(db.String(40), default='')     # 綠界 MerchantTradeNo
+    payment_method = db.Column(db.String(40), default='')
     room           = db.relationship('Room', backref='bookings')
 
     def to_dict(self):
@@ -1500,7 +1516,11 @@ class Booking(db.Model):
             'discount_amount': self.discount_amount or 0,
             'attendees': self.attendees, 'purpose': self.purpose,
             'status': self.status, 'note': self.note,
-            'created_at': self.created_at.strftime('%Y-%m-%d %H:%M') if self.created_at else ''
+            'created_at': self.created_at.strftime('%Y-%m-%d %H:%M') if self.created_at else '',
+            'payment_status': self.payment_status or '',
+            'payment_amount': self.payment_amount or 0,
+            'paid_at': self.paid_at.strftime('%Y-%m-%d %H:%M') if self.paid_at else '',
+            'payment_method': self.payment_method or '',
         }
 
 
@@ -1692,6 +1712,7 @@ class Member(db.Model):
     vip_card_note         = db.Column(db.String(200), default='')
     # 會員專區（會員卡/優惠券/點數/消費紀錄）是否對此會員開放；全站預設隱藏
     show_member_area      = db.Column(db.Boolean, default=False)
+    privacy_agreed_at     = db.Column(db.DateTime)                  # 同意隱私權政策時間
 
     def set_password(self, pw):
         self.password_hash = generate_password_hash(pw)
@@ -2465,8 +2486,8 @@ def _is_v2_host():
 
 @app.route('/')
 def index():
-    if _is_v2_host():
-        return send_from_directory('static/v2', 'index.html')
+    if _is_v2_host() and v2_enabled():
+        return render_v2_index()
     return send_from_directory('static', 'index.html')
 
 
@@ -2474,7 +2495,9 @@ def index():
 @app.route('/v2')
 @app.route('/v2/')
 def index_v2():
-    return send_from_directory('static/v2', 'index.html')
+    if not v2_enabled():
+        abort(404)
+    return render_v2_index()
 
 
 # ── PWA：manifest／service worker／圖示 ──
@@ -3115,6 +3138,11 @@ def create_booking():
             db.session.commit()
         booking = Booking.query.get(booking.id)
 
+        # 預約建立後：線上付款（回傳付款連結，付款完成才通知）或自動確認
+        _after = after_booking_created(booking)
+        if _after.get('payment_url'):
+            return jsonify({'success': True, 'booking': booking.to_dict(), **_after}), 201
+
         try:
             if booking.line_user_id:
                 push_line(booking.line_user_id, [flex_booking_confirm(booking)])
@@ -3576,6 +3604,25 @@ def flex_select_blocks(room, date_str: str, selected: list) -> dict:
                      'paddingAll': '12px', 'spacing': 'none', 'contents': body},
             'footer': {'type': 'box', 'layout': 'vertical', 'backgroundColor': _C['bg'],
                        'paddingAll': '12px', 'spacing': 'sm', 'contents': footer},
+        }
+    }
+
+
+def flex_payment_link(booking, info) -> dict:
+    """LINE：預約已建立、請在期限內完成付款"""
+    room = booking.room.name if booking.room else '空間'
+    return {
+        'type': 'flex', 'altText': f'請完成付款｜預約 {booking.booking_number}',
+        'contents': {
+            'type': 'bubble', 'size': 'kilo',
+            'header': _header_box('請完成付款', f'預約編號 {booking.booking_number}', bg=_C['gold']),
+            'body': {'type': 'box', 'layout': 'vertical', 'backgroundColor': _C['bg'], 'paddingAll': '16px', 'spacing': 'sm',
+                     'contents': [_row('空間', room), _row('日期', booking.date), _row('時段', _fmt_segments(booking)),
+                                  _row('應付金額', f"NT$ {int(booking.payment_amount or 0):,}"),
+                                  _row('付款期限', info.get('payment_deadline') or ''),
+                                  {'type': 'text', 'text': '逾期未付款，預約將自動取消。', 'size': 'xs', 'color': _C['ink60'], 'wrap': True, 'margin': 'md'}]},
+            'footer': {'type': 'box', 'layout': 'vertical', 'backgroundColor': _C['bg'], 'paddingAll': '12px',
+                       'contents': [_btn('前往付款', 'uri', info['payment_url'])]},
         }
     }
 
@@ -4148,6 +4195,11 @@ def _handle_booking_flow(uid: str, rtok: str, text: str, lu):
             
             _clear_sess(lu)
 
+            _after = after_booking_created(booking)
+            if _after.get('payment_url'):
+                reply_line(rtok, [flex_payment_link(booking, _after)])
+                return True
+
             # 通知
             try:
                 reply_line(rtok, [flex_booking_confirm(booking)])
@@ -4217,6 +4269,10 @@ def _line_submit_block_booking(uid, rtok, lu, sess):
         member.line_user_id = uid
         db.session.commit()
     _clear_sess(lu)
+    _after = after_booking_created(booking)
+    if _after.get('payment_url'):
+        reply_line(rtok, [flex_payment_link(booking, _after)])
+        return True
     try:
         reply_line(rtok, [flex_booking_confirm(booking)])
         for aid in admin_line_ids():
@@ -5622,6 +5678,8 @@ def seed():
     print('資料庫初始化完成')
 
 
+import features  # noqa: E402  新功能模組（需在建立資料表前載入）
+
 with app.app_context():
     db.create_all()
     # ── 欄位遷移：補上舊資料庫缺少的欄位 ──
@@ -6379,7 +6437,8 @@ def member_line_login():
             m.line_user_id = uid
     created = False
     if not m:
-        m = Member(name=name, line_user_id=uid, is_verified_email=False, is_verified_phone=False)
+        m = Member(name=name, line_user_id=uid, is_verified_email=False, is_verified_phone=False,
+                   privacy_agreed_at=tw_now())   # 登入畫面已告知：使用 LINE 登入即表示同意隱私權政策
         db.session.add(m)
         created = True
     if m.is_blocked:
@@ -6411,6 +6470,8 @@ def member_register():
         return jsonify({'error': '請填寫姓名'}), 400
     if not pw or len(pw) < 6:
         return jsonify({'error': '密碼至少 6 碼'}), 400
+    if not d.get('privacy_agree'):
+        return jsonify({'error': '請先閱讀並同意隱私權政策'}), 400
     if not email:
         return jsonify({'error': '請填寫 Email'}), 400
     if not _re.match(r'^[^\s@]+@[^\s@]+\.[^\s@]+$', email):
@@ -6438,7 +6499,7 @@ def member_register():
         print(f'[register] uniqueness check error: {e}')
         return jsonify({'error': '系統暫時無法連線，請稍後再試。'}), 503
 
-    m = Member(name=name, email=email or None, phone=phone or None)
+    m = Member(name=name, email=email or None, phone=phone or None, privacy_agreed_at=tw_now())
     m.set_password(pw)
 
     # Email 驗證 token（24 小時有效）

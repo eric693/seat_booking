@@ -3175,11 +3175,12 @@ async function loadBookings() {
       <td>${fmtSegments(b)}</td>
       <td>${b.duration}h</td>
       <td>${b.attendees}人</td>
-      <td>NT$ ${(b.total_price||0).toLocaleString()}</td>
+      <td>NT$ ${(b.total_price||0).toLocaleString()}${typeof payBadge === "function" ? payBadge(b) : ""}</td>
       <td>${badgeHtml(b.status)}</td>
       <td><div style="display:flex;gap:4px;flex-wrap:wrap;">
         ${b.status === 'pending' ? `<button class="btn btn-outline btn-sm" onclick="confirmBooking(${b.id})" style="border-color:#1d4ed8;color:#1d4ed8;">確認</button><button class="btn btn-danger btn-sm" onclick="cancelBooking(${b.id})">取消</button>` : ''}
         ${b.status === 'confirmed' ? `<button class="btn btn-outline btn-sm" onclick="completeBooking(${b.id})">完成</button><button class="btn btn-danger btn-sm" onclick="cancelBooking(${b.id})">取消</button>` : ''}
+        ${typeof payActionBtn === 'function' ? payActionBtn(b) : ''}
         <button class="btn btn-outline btn-sm" onclick="openBookingEditModal(${b.id})" style="border-color:var(--teal);color:var(--teal);">編輯</button>
         <button class="btn btn-danger btn-sm" onclick="deleteBooking(${b.id})" style="opacity:0.7;">刪除</button>
       </div></td>
@@ -6704,6 +6705,6 @@ window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); _pwaPr
 window.addEventListener('appinstalled', () => { document.getElementById('pwaInstallBtn').style.display = 'none'; toast('已安裝到桌面'); });
 async function pwaInstall() { if (!_pwaPrompt) return; _pwaPrompt.prompt(); await _pwaPrompt.userChoice; _pwaPrompt = null; document.getElementById('pwaInstallBtn').style.display = 'none'; }
 </script>
-<script src="/static/admin_extras.js?v=20261128c"></script>
+<script src="/static/admin_extras.js?v=20261129b"></script>
 </body>
 </html>

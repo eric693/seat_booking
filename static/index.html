@@ -2725,6 +2725,9 @@ body:not(.ma-on) .footer-cols { grid-template-columns: repeat(auto-fit, minmax(1
         <input class="finput" type="password" id="reg-password2" placeholder="再次輸入密碼"
           onkeydown="if(event.key==='Enter')doRegister()">
       </div>
+      <label style="display:flex;align-items:center;gap:8px;font-size:13px;margin:-8px 0 16px;cursor:pointer;">
+        <input type="checkbox" id="reg-agree"> 我已閱讀並同意<a href="/privacy" target="_blank" style="color:var(--teal);">隱私權政策</a>
+      </label>
       <div id="reg-error" style="display:none;color:var(--red);font-size:13px;margin-bottom:12px;padding:10px;background:#fff3f3;border-radius:6px;"></div>
       <button class="book-btn" style="margin:0;" id="register-submit-btn" onclick="doRegister()">建立帳號</button>
     </div>
@@ -3428,7 +3431,7 @@ body:not(.ma-on) .footer-cols { grid-template-columns: repeat(auto-fit, minmax(1
     <div class="footer-bottom">
       <div id="footerText">© 2026 空間預約系統 · 版權所有</div>
       <div style="display:flex;gap:20px;">
-        <span style="cursor:pointer;transition:color .15s;" onmouseover="this.style.color='var(--gold)'" onmouseout="this.style.color=''">隱私權政策</span>
+        <a href="/privacy" style="cursor:pointer;transition:color .15s;color:inherit;text-decoration:none;" onmouseover="this.style.color='var(--gold)'" onmouseout="this.style.color=''">隱私權政策</a>
         <span class="m-terms" onclick="openMemberTerms()" style="cursor:pointer;transition:color .15s;" onmouseover="this.style.color='var(--gold)'" onmouseout="this.style.color=''">會員權益與服務條款</span>
       </div>
     </div>
@@ -4706,6 +4709,11 @@ async function submitBooking() {
       });
       let data; try { data = await res.json(); } catch { data = {}; }
       if (res.ok && data.success) {
+        if (data.payment_url) {   // 需線上付款：前往付款頁
+          btn.innerHTML = '前往付款…';
+          location.href = data.payment_url;
+          return;
+        }
         showSuccess(data.booking);
       } else {
         showBookErr(data.error || '預約失敗，請重試');
@@ -4754,6 +4762,8 @@ async function submitBooking() {
       }
       if (results.length > 0 && errors.length === 0) {
         showMultiSuccess(results, errors);
+        if (results.some(b => b.payment_status === 'unpaid'))
+          alert('預約已建立，請到「我的預約」逐筆完成付款，逾期未付款將自動取消。');
       } else {
         showBookErr("預約失敗：" + errors.join("、") + (results.length > 0 ? "（已自動取消）" : ""));
       }
@@ -5148,6 +5158,14 @@ function _updateHomepageAuthState() {
 }
 
 // ── Init: check existing session ──
+// 從綠界付款頁返回：顯示結果
+(function handlePayReturn() {
+  const q = new URLSearchParams(location.search), r = q.get('pay');
+  if (!r) return;
+  history.replaceState(null, '', location.pathname);
+  setTimeout(() => alert(r === 'success' ? '付款完成，預約已確認！' : '付款未完成，可在「我的預約」重新付款。'), 800);
+})();
+
 async function initMemberSession() {
   try {
     const res = await fetch(`${API}/api/members/me`);
@@ -5305,6 +5323,7 @@ async function doRegister() {
   }
   if (!pw || pw.length < 6) { errEl.textContent = '密碼至少 6 碼'; errEl.style.display='block'; return; }
   if (pw !== pw2) { errEl.textContent = '兩次密碼不一致'; errEl.style.display='block'; return; }
+  if (!document.getElementById('reg-agree')?.checked) { errEl.textContent = '請先閱讀並同意隱私權政策'; errEl.style.display='block'; return; }
 
   const regBtn = document.getElementById('register-submit-btn');
   if (regBtn) regBtn.disabled = true;
@@ -5312,7 +5331,7 @@ async function doRegister() {
     const res = await fetch(`${API}/api/members/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name, email: email||null, phone: phone||null, password: pw })
+      body: JSON.stringify({ name, email: email||null, phone: phone||null, password: pw, privacy_agree: true })
     });
     let data;
     try { data = await res.json(); } catch { data = {}; }
@@ -5625,6 +5644,7 @@ async function openMyBookings() {
           </div>
         </div>
         ${canCancel ? `<div style="margin-top:10px;text-align:right;">
+          ${(b.payment_status === 'unpaid' && b.status === 'pending') ? `<button onclick="payMemberBooking(${b.id})" style="background:var(--gold);border:none;color:#fff;border-radius:6px;padding:5px 14px;font-size:12px;cursor:pointer;margin-right:6px;">前往付款 NT$ ${(b.payment_amount||0).toLocaleString()}</button>` : ''}
           <button onclick="cancelMemberBooking(${b.id})" style="background:transparent;border:1px solid var(--red);color:var(--red);border-radius:6px;padding:5px 14px;font-size:12px;cursor:pointer;">取消預約</button>
         </div>` : ''}
       </div>`;
@@ -5632,6 +5652,15 @@ async function openMyBookings() {
   } catch(e) {
     list.innerHTML = '<div style="color:var(--red);padding:20px;text-align:center;">載入失敗，請稍後再試</div>';
   }
+}
+
+async function payMemberBooking(bid) {
+  try {
+    const res = await fetch(`${API}/api/bookings/${bid}/pay-url`, { credentials: 'include' });
+    const d = await res.json();
+    if (!res.ok) { alert(d.error || '無法付款'); return; }
+    location.href = d.payment_url;
+  } catch { alert('連線失敗，請稍後再試'); }
 }
 
 async function cancelMemberBooking(bid) {
@@ -6687,6 +6716,7 @@ async function loadMcBookings() {
           </div>
         </div>
         ${canCancel ? `<div style="margin-top:10px;text-align:right;">
+          ${(b.payment_status === 'unpaid' && b.status === 'pending') ? `<button onclick="payMemberBooking(${b.id})" style="background:var(--gold);border:none;color:#fff;border-radius:6px;padding:5px 14px;font-size:12px;cursor:pointer;margin-right:6px;">前往付款 NT$ ${(b.payment_amount||0).toLocaleString()}</button>` : ''}
           <button onclick="cancelMcBooking(${b.id})" style="background:transparent;border:1px solid var(--red);color:var(--red);border-radius:6px;padding:5px 14px;font-size:12px;cursor:pointer;">取消預約</button>
         </div>` : ''}
       </div>`;

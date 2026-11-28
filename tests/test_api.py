@@ -1,0 +1,302 @@
+#!/usr/bin/env python3
+"""完整回歸測試（API 層）。由 tests/run_tests.sh 啟動臨時伺服器後執行，不會碰正式資料。
+
+環境變數：BASE（測試伺服器網址）、DB（臨時資料庫名稱）、ADMIN_PW、LINE_SECRET、
+          MODE（block＝時段制｜hourly＝按小時）、V2_HOST（新版前台網域，SEO 測試用）
+"""
+import base64, hashlib, hmac, io, json, os, secrets, subprocess, sys, threading, time
+from datetime import datetime, timedelta, timezone
+import requests
+
+B = os.environ['BASE']; DB = os.environ['DB']; ADMIN_PW = os.environ['ADMIN_PW']
+LINE_SECRET = os.environ.get('LINE_SECRET', 'qa-line-secret').encode(); MODE = os.environ.get('MODE', 'block')
+V2_HOST = os.environ.get('V2_HOST', '')
+R = []
+
+
+def ok(mod, name, cond, extra=''):
+    R.append((mod, name, bool(cond)))
+    print(('✅' if cond else '❌'), f'[{mod}] {name}', '' if cond else f'  → {str(extra)[:200]}')
+
+
+def j(r):
+    try: return r.json()
+    except Exception: return {}
+
+
+def psql(q):
+    return subprocess.run(['sudo', '-n', '-u', 'postgres', 'psql', '-d', DB, '-Atc', q], capture_output=True, text=True).stdout.strip()
+
+
+def tw_date(days=0):
+    return (datetime.now(timezone.utc) + timedelta(hours=8, days=days)).strftime('%Y-%m-%d')
+
+
+def img():
+    # 1x1 PNG
+    return base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==')
+
+
+def line_sender(uid):
+    def send(text):
+        body = json.dumps({'events': [{'type': 'message', 'replyToken': 'r', 'source': {'type': 'user', 'userId': uid},
+                                       'timestamp': int(time.time() * 1000), 'message': {'type': 'text', 'id': '1', 'text': text}}]},
+                          ensure_ascii=False).encode()
+        sig = base64.b64encode(hmac.new(LINE_SECRET, body, hashlib.sha256).digest()).decode()
+        r = requests.post(f'{B}/webhook/line', data=body, headers={'Content-Type': 'application/json', 'X-Line-Signature': sig})
+        time.sleep(0.3)
+        st = psql(f"select booking_session from line_users where line_user_id='{uid}'")
+        return r.status_code, (json.loads(st).get('step') if st else None)
+    return send
+
+
+A = requests.Session()
+ok('登入', '後台登入', A.post(f'{B}/admin/api/login', json={'username': 'admin', 'password': ADMIN_PW}).ok)
+A.post(f'{B}/admin/api/site-content', json={
+    'member_modules': json.dumps({k: 'all' for k in ['card', 'coupons', 'points', 'redemption', 'consumption', 'carrier', 'home_features', 'booking_coupon', 'terms', 'support']}),
+    'auto_confirm': '0', 'payment_online_enabled': '0'})
+
+# ── 空間與照片 ──
+r = A.post(f'{B}/admin/api/rooms', json={'name': 'QA室', 'room_type': '測試', 'capacity': 6, 'hourly_rate': 300, 'amenities': ['WiFi']})
+rid = j(r).get('id'); ok('空間', '新增', r.status_code == 201 and rid, r.text)
+ok('空間', '編輯', A.put(f'{B}/admin/api/rooms/{rid}', json={'name': 'QA室2', 'capacity': 8, 'advance_minutes': 0, 'min_hours': 1}).ok)
+ok('空間', '防呆：負數價格被擋', A.post(f'{B}/admin/api/rooms', json={'name': 'x', 'room_type': 'y', 'hourly_rate': -1}).status_code == 400)
+ph = [A.post(f'{B}/admin/api/rooms/{rid}/photos', files={'photo': (f'p{i}.png', img(), 'image/png')}) for i in range(3)]
+ok('照片', '上傳 3 張', all(x.ok for x in ph), ph[-1].text)
+ok('照片', '無副檔名也能上傳', A.post(f'{B}/admin/api/upload-photo', files={'photo': ('blob', img(), 'image/png')}).ok)
+ok('照片', '非圖片被擋', A.post(f'{B}/admin/api/upload-photo', files={'photo': ('x.txt', b'hi', 'text/plain')}).status_code == 400)
+ok('照片', '設封面', A.put(f'{B}/admin/api/rooms/{rid}/photos/cover', json={'index': 1}).ok)
+photos = j(A.get(f'{B}/admin/api/rooms/{rid}/photos')); photos = photos.get('photos', photos) if isinstance(photos, dict) else photos
+r = A.put(f'{B}/admin/api/rooms/{rid}/photos/reorder', json={'order': list(reversed(photos))})
+p2 = j(A.get(f'{B}/admin/api/rooms/{rid}/photos')); p2 = p2.get('photos', p2) if isinstance(p2, dict) else p2
+ok('照片', '排序', r.ok and p2 == list(reversed(photos)), r.text)
+ok('照片', '刪除', A.delete(f'{B}/admin/api/rooms/{rid}/photos/0').ok)
+
+# ── 設定類 ──
+ff = j(A.get(f'{B}/admin/api/site-content')).get('form_fields')
+ok('設定', '表單欄位儲存', A.post(f'{B}/admin/api/site-content', json={'form_fields': ff}).ok)
+ok('設定', '文字內容儲存並同步前台', A.post(f'{B}/admin/api/site-content', json={'site_subtitle': 'QA 副標'}).ok and j(requests.get(f'{B}/api/site-content'))['site_subtitle'] == 'QA 副標')
+ts = j(A.get(f'{B}/admin/api/tier-settings'))
+ok('設定', '會員等級讀寫', isinstance(ts, dict) and A.post(f'{B}/admin/api/tier-settings', json=ts).ok)
+cfg = j(requests.get(f'{B}/api/block-config'))
+bad = json.loads(json.dumps(cfg)); bad['blocks'][1]['start'] = '11:00'
+ok('設定', '防呆：時段重疊被擋', A.post(f'{B}/admin/api/site-content', json={'block_config': json.dumps(bad)}).status_code == 400)
+
+# ── 封鎖時段 ──
+ok('封鎖時段', '新增', A.post(f'{B}/admin/api/blocked-slots', json={'date': '2027-09-01', 'start_time': '09:00', 'end_time': '10:00', 'room_id': rid, 'reason': 'QA'}).status_code == 201)
+bl = [x for x in j(A.get(f'{B}/admin/api/blocked-slots?from=2027-09-01')) if x['reason'] == 'QA'][0]
+ok('封鎖時段', '編輯', A.put(f"{B}/admin/api/blocked-slots/{bl['id']}", json={'reason': 'QA2'}).ok)
+ok('封鎖時段', '防呆：結束早於開始被擋', A.post(f'{B}/admin/api/blocked-slots', json={'date': '2027-09-01', 'start_time': '10:00', 'end_time': '09:00'}).status_code == 400)
+ok('封鎖時段', '刪除', A.delete(f"{B}/admin/api/blocked-slots/{bl['id']}").ok)
+
+# ── 會員 ──
+r = A.post(f'{B}/admin/api/members', json={'name': 'QA會員', 'email': 'qam@x.tw', 'phone': '0933000111', 'password': 'pw123456'})
+mid = j(r).get('member', {}).get('id'); ok('會員', '新增', r.status_code == 201, r.text)
+ok('會員', '搜尋', any(m['id'] == mid for m in j(A.get(f'{B}/admin/api/members?q=qam@'))))
+ok('會員', '停用後無法登入', A.post(f'{B}/admin/api/members/{mid}/block', json={'reason': 'QA'}).ok and
+   requests.post(f'{B}/api/members/login', json={'account': 'qam@x.tw', 'password': 'pw123456'}).status_code == 403)
+ok('會員', '解除停用', A.post(f'{B}/admin/api/members/{mid}/unblock').ok)
+M = requests.Session()
+ok('會員', '登入', M.post(f'{B}/api/members/login', json={'account': 'qam@x.tw', 'password': 'pw123456'}).ok)
+ok('會員', '修改資料', M.patch(f'{B}/api/members/profile', json={'name': 'QA會員', 'birthday': '1990-01-01'}).ok)
+ok('會員', '修改密碼後可登入', M.post(f'{B}/api/members/change-password', json={'old_password': 'pw123456', 'new_password': 'pw654321'}).ok and
+   requests.post(f'{B}/api/members/login', json={'account': 'qam@x.tw', 'password': 'pw654321'}).ok)
+
+# ── 註冊／隱私權／忘記密碼 ──
+P = requests.Session()
+ok('註冊', '未勾選隱私權政策被擋', P.post(f'{B}/api/members/register', json={'name': '新客', 'email': 'newc@x.tw', 'phone': '0944000222', 'password': 'pw123456'}).status_code == 400)
+ok('註冊', '註冊', P.post(f'{B}/api/members/register', json={'name': '新客', 'email': 'newc@x.tw', 'phone': '0944000222', 'password': 'pw123456', 'privacy_agree': True}).status_code == 201)
+ok('註冊', '記錄同意時間', psql("select privacy_agreed_at is not null from members where email='newc@x.tw'") == 't')
+ok('註冊', '未驗證 Email 不能登入', P.post(f'{B}/api/members/login', json={'account': 'newc@x.tw', 'password': 'pw123456'}).status_code == 403)
+tok = psql("select email_verify_token from members where email='newc@x.tw'")
+P.get(f'{B}/api/members/verify-email?token={tok}', allow_redirects=False)
+ok('註冊', 'Email 驗證後可登入', P.post(f'{B}/api/members/login', json={'account': 'newc@x.tw', 'password': 'pw123456'}).ok)
+requests.post(f'{B}/api/members/forgot-password', json={'account': 'newc@x.tw'})
+rt = psql("select reset_token from members where email='newc@x.tw'")
+ok('忘記密碼', '重設後新密碼可登入', requests.post(f'{B}/api/members/reset-password', json={'token': rt, 'password': 'pw999999'}).ok and
+   requests.post(f'{B}/api/members/login', json={'account': 'newc@x.tw', 'password': 'pw999999'}).ok)
+ok('隱私權', '政策頁', requests.get(f'{B}/privacy').ok and '隱私權政策' in requests.get(f'{B}/privacy').text)
+
+# ── 預約：網站 ──
+D1 = tw_date(40)
+def book(sess, **kw):
+    base = dict(room_id=rid, date=D1, name='QA會員', phone='0933000111', email='qam@x.tw')
+    base.update(kw)
+    if MODE == 'hourly' and 'blocks' not in kw and 'start_time' not in kw:
+        base.update(start_time='09:00', end_time='11:00')
+    elif 'start_time' not in kw and 'blocks' not in kw:
+        base['blocks'] = ['morning']
+    return sess.post(f'{B}/api/book', json=base)
+M.post(f'{B}/api/members/login', json={'account': 'qam@x.tw', 'password': 'pw654321'})
+ok('預約', '防呆：Email 格式錯誤', book(M, email='bad').status_code == 400)
+ok('預約', '防呆：不能訂過去日期', book(M, date='2020-01-01').status_code == 400)
+r = book(M); b1 = j(r).get('booking', {}); ok('預約', '網站預約成立（待審核）', r.status_code == 201 and b1.get('status') == 'pending', r.text)
+ok('預約', '重疊時段被擋', book(M).status_code == 400)
+ok('同步', '後台列表', any(x['id'] == b1.get('id') for x in j(A.get(f'{B}/admin/api/bookings'))))
+fs = j(A.get(f"{B}/admin/api/floor-status?date={D1}"))
+ok('同步', '後台看板', any(c['booking_id'] == b1.get('id') for rr in fs['rooms'] if rr['id'] == rid for c in rr['cells']))
+ok('同步', '會員我的預約', any(x['id'] == b1.get('id') for x in j(M.get(f'{B}/api/bookings/by-member'))))
+ok('預約', '後台確認', A.post(f"{B}/admin/api/bookings/{b1['id']}/confirm", json={}).ok)
+ok('點數', '確認後自動累點', psql(f"select count(*) from point_transactions where booking_id={b1['id']} and type='earn'") == '1')
+ok('預約', '後台編輯', A.patch(f"{B}/admin/api/bookings/{b1['id']}", json={'note': 'QA'}).ok)
+ok('預約', '標記完成', A.post(f"{B}/admin/api/bookings/{b1['id']}/complete", json={}).ok)
+r = A.post(f'{B}/admin/api/bookings', json={'room_id': rid, 'date': tw_date(41), 'start_time': '13:00', 'end_time': '14:00', 'name': '電話客', 'phone': '0955000333'})
+ok('預約', '後台新增', r.status_code in (200, 201), r.text)
+b2 = int(psql("select id from bookings where customer_phone='0955000333' order by id desc limit 1"))
+ok('預約', '後台取消後時段釋出', A.post(f'{B}/admin/api/bookings/{b2}/cancel', json={}).ok)
+ok('預約', '後台刪除', A.delete(f'{B}/admin/api/bookings/{b2}').ok)
+
+# ── 自動確認 ──
+A.post(f'{B}/admin/api/site-content', json={'auto_confirm': '1'})
+r = book(M, date=tw_date(42)); ok('自動確認', '開啟後新預約直接成立', j(r).get('booking', {}).get('status') == 'confirmed', r.text)
+A.post(f'{B}/admin/api/site-content', json={'auto_confirm': '0'})
+
+# ── 前一天提醒 ──
+token = open(os.environ['CRON_TOKEN_FILE']).read().strip()
+# 明天可能已有正式資料的預約或封鎖：依序嘗試不同時段直到成功
+_cands = [{'blocks': [x]} for x in ('morning', 'afternoon', 'night')] if MODE != 'hourly' else \
+         [{'start_time': f'{h:02d}:00', 'end_time': f'{h + 1:02d}:00'} for h in range(8, 21)]
+for _c in _cands:
+    r = book(M, date=tw_date(1), **_c)
+    if r.status_code == 201:
+        break
+if r.status_code != 201:
+    # 明天整天封鎖（例如公休）：在其他日期建立後，直接把臨時資料庫中的日期改成明天
+    r = book(M, date=tw_date(47))
+    if r.status_code == 201:
+        psql(f"update bookings set date='{tw_date(1)}' where id={j(r)['booking']['id']}")
+bt = j(r).get('booking', {}).get('id')
+ok('提醒', '建立明天的預約', r.status_code == 201, r.text)
+rr = requests.post(f'{B}/internal/cron/reminders', headers={'X-Cron-Token': token})
+ok('提醒', '排程執行', rr.ok, rr.text)
+ok('提醒', '已標記寄出（不會重複寄）', psql(f'select reminder_sent_at is not null from bookings where id={bt}') == 't')
+ok('提醒', '錯誤 token 被拒', requests.post(f'{B}/internal/cron/reminders', headers={'X-Cron-Token': 'x'}).status_code == 403)
+
+# ── 線上付款（綠界測試環境）──
+A.post(f'{B}/admin/api/site-content', json={'payment_online_enabled': '1', 'payment_amount_mode': 'full', 'payment_timeout_minutes': '30'})
+r = book(M, date=tw_date(43)); d = j(r); bp = d.get('booking', {})
+ok('付款', '預約後回傳付款連結', d.get('payment_url') and bp.get('payment_status') == 'unpaid', r.text)
+pu = d.get('payment_url', '').replace(os.environ.get('SITE_URL', ''), B)
+pg = requests.get(pu)
+ok('付款', '付款頁產生綠界表單', pg.ok and 'CheckMacValue' in pg.text and 'payment-stage.ecpay.com.tw' in pg.text, pg.status_code)
+ok('付款', '錯誤付款連結被拒', requests.get(pu.split('?')[0] + '?t=bad').status_code == 403)
+import re as _re
+form = dict(_re.findall(r'name="([^"]+)" value="([^"]*)"', pg.text))
+sys.path.insert(0, os.environ['APP_DIR'])
+def mac(params):
+    conf = {'hash_key': 'pwFHCqoQZGmho4w6', 'hash_iv': 'EkRm7iFT261dpevs'}
+    import urllib.parse
+    items = sorted(((k, v) for k, v in params.items() if k != 'CheckMacValue'), key=lambda kv: kv[0].lower())
+    raw = f"HashKey={conf['hash_key']}&" + '&'.join(f'{k}={v}' for k, v in items) + f"&HashIV={conf['hash_iv']}"
+    enc = urllib.parse.quote_plus(raw).lower()
+    for x, y in (('%2d', '-'), ('%5f', '_'), ('%2e', '.'), ('%21', '!'), ('%2a', '*'), ('%28', '('), ('%29', ')')):
+        enc = enc.replace(x, y)
+    return hashlib.sha256(enc.encode()).hexdigest().upper()
+ok('付款', '我們的簽章與綠界演算法一致', form.get('CheckMacValue') == mac({k: v.replace('&amp;', '&') for k, v in form.items()}))
+notify = {'MerchantID': '3002607', 'MerchantTradeNo': form.get('MerchantTradeNo', ''), 'RtnCode': '1', 'RtnMsg': '交易成功',
+          'TradeNo': '2311000001', 'TradeAmt': form.get('TotalAmount', '0'), 'PaymentDate': '2026/11/29 10:00:00',
+          'PaymentType': 'Credit_CreditCard', 'PaymentTypeChargeFee': '0', 'TradeDate': '2026/11/29 09:59:00', 'SimulatePaid': '0'}
+bad_n = dict(notify, CheckMacValue='BAD')
+ok('付款', '偽造的付款通知被拒', requests.post(f'{B}/payment/ecpay/notify', data=bad_n).text.startswith('0') and
+   psql(f"select payment_status from bookings where id={bp.get('id')}") == 'unpaid')
+notify['CheckMacValue'] = mac(notify)
+rn = requests.post(f'{B}/payment/ecpay/notify', data=notify)
+ok('付款', '綠界付款成功通知 → 回覆 1|OK', rn.text == '1|OK', rn.text)
+ok('付款', '付款後訂單已付款且自動確認', psql(f"select payment_status||','||status from bookings where id={bp.get('id')}") == 'paid,confirmed')
+ok('付款', '重複通知不會重複處理', requests.post(f'{B}/payment/ecpay/notify', data=notify).text == '1|OK' and
+   psql(f"select count(*) from point_transactions where booking_id={bp.get('id')} and type='earn'") in ('0', '1'))
+r = book(M, date=tw_date(44)); bx = j(r).get('booking', {}).get('id')
+psql(f"update bookings set created_at = created_at - interval '2 hours' where id={bx}")
+rr = requests.post(f'{B}/internal/cron/expire-unpaid', headers={'X-Cron-Token': token})
+ok('付款', '逾時未付款自動取消', psql(f"select status||','||payment_status from bookings where id={bx}") == 'cancelled,expired', rr.text)
+r = book(M, date=tw_date(45)); by = j(r).get('booking', {}).get('id')
+ok('付款', '後台手動標記已付款並確認', A.post(f'{B}/admin/api/bookings/{by}/payment', json={'status': 'paid'}).ok and
+   psql(f"select payment_status||','||status from bookings where id={by}") == 'paid,confirmed')
+ok('付款', '會員取得付款連結（已付款者不需付）', M.get(f'{B}/api/bookings/{by}/pay-url').status_code == 400)
+A.post(f'{B}/admin/api/site-content', json={'payment_online_enabled': '0'})
+
+# ── 優惠券 ──
+r = A.post(f'{B}/admin/api/coupons', json={'code': 'QA100', 'name': 'QA折100', 'discount_type': 'fixed', 'discount_value': 100, 'is_active': True})
+ok('優惠券', '新增', r.ok, r.text); cid = int(psql("select id from coupons where code='QA100'"))
+ok('優惠券', '防呆：百分比超過 100 被擋', A.post(f'{B}/admin/api/coupons', json={'code': 'P150', 'name': 'x', 'discount_type': 'percent', 'discount_value': 150}).status_code == 400)
+ok('優惠券', '發放給會員', A.post(f'{B}/admin/api/coupons/{cid}/issue', json={'member_ids': [mid]}).ok)
+ok('優惠券', '會員看到', any(c['code'] == 'QA100' for c in j(M.get(f'{B}/api/member/coupons'))))
+r = book(M, date=tw_date(46), coupon_code='QA100')
+ok('優惠券', '預約時折抵', r.status_code == 201 and j(r).get('booking', {}).get('discount_amount') == 100, r.text)
+
+# ── 點數／掃碼／兌換 ──
+ok('點數', '手動加點', A.post(f'{B}/admin/api/members/{mid}/points', json={'points': 500, 'description': 'QA'}).ok)
+ok('點數', '防呆：扣點超過餘額被擋', A.post(f'{B}/admin/api/members/{mid}/points', json={'points': -999999}).status_code == 400)
+mn = psql(f"select lpad(id::text,10,'0') from members where id={mid}")
+ok('掃碼', '查詢會員', A.get(f'{B}/admin/api/scan/member?code={mn}').ok)
+ok('掃碼', '累點', A.post(f'{B}/admin/api/scan/earn-points', json={'member_id': mid, 'amount': 300, 'note': 'QA'}).ok)
+A.post(f'{B}/admin/api/redemption/items', json={'name': 'QA商品', 'points_cost': 50, 'stock': 3, 'is_active': True})
+iid = int(psql("select id from redemption_items where name='QA商品'"))
+ok('兌換', '會員兌換', M.post(f'{B}/api/redemption/redeem', json={'item_id': iid}).ok)
+r = A.delete(f'{B}/admin/api/redemption/items/{iid}')
+ok('兌換', '刪除已被兌換的商品 → 改為停用', r.ok and j(r).get('deactivated'))
+
+# ── 客服 ──
+sk = 'qa_' + secrets.token_hex(12)
+requests.post(f'{B}/api/chat/session', json={'session_key': sk, 'visitor_name': 'QA訪客'})
+requests.post(f'{B}/api/chat/message', json={'session_key': sk, 'content': '你好'})
+sid = next((x['id'] for x in j(A.get(f'{B}/admin/api/chat/sessions?show=active')) if x['visitor_name'] == 'QA訪客'), None)
+ok('客服', '後台看到對話', sid)
+A.post(f'{B}/admin/api/chat/sessions/{sid}/mode', json={'is_human_mode': True})
+A.post(f'{B}/admin/api/chat/sessions/{sid}/reply', json={'content': '您好，請問需要什麼協助？'})
+ok('客服', '訪客收到真人回覆', '協助' in json.dumps(j(requests.get(f'{B}/api/chat/poll?session_key={sk}&after_id=0')), ensure_ascii=False))
+ok('客服', '刪除對話', A.delete(f'{B}/admin/api/chat/sessions/{sid}').ok)
+
+# ── LINE 聊天預約 ──
+send = line_sender('U' + 'c' * 32)
+A.post(f'{B}/admin/api/members', json={'name': 'LINE客', 'phone': '0922222222', 'email': 'line@x.tw', 'password': 'pw123456'})
+D2 = tw_date(50)
+codes = [send(t) for t in ['綁定 0922222222', '預約', f'選房間 {rid}', D2.replace('-', '/')]]
+if MODE == 'hourly':
+    ok('LINE', '按小時：進入選時段', codes[-1] == (200, 'select_slot'), codes)
+    codes += [send(t) for t in ['選時段 13:00 14:00', 'LINE客', 'line@x.tw', '確認送出預約']]
+else:
+    ok('LINE', '時段制：進入選時段', codes[-1] == (200, 'select_blocks'), codes)
+    codes += [send(t) for t in ['選時段 morning', '選時段 afternoon', '確定時段', 'LINE客', 'line@x.tw', '確認送出預約']]
+lb = [x for x in j(A.get(f'{B}/admin/api/bookings')) if x['customer_phone'] == '0922222222']
+ok('LINE', '預約成立並同步後台', len(lb) == 1, codes)
+
+# ── 同時搶訂 ──
+sess = []
+for i in range(8):
+    A.post(f'{B}/admin/api/members', json={'name': f'R{i}', 'email': f'r{i}@x.tw', 'phone': f'09880000{i:02d}', 'password': 'pw123456'})
+    s = requests.Session(); s.post(f'{B}/api/members/login', json={'account': f'r{i}@x.tw', 'password': 'pw123456'}); sess.append((i, s))
+res = []; bar = threading.Barrier(len(sess))
+def race(i, s):
+    bar.wait()
+    res.append(book(s, date=tw_date(55), name=f'R{i}', phone=f'09880000{i:02d}', email=f'r{i}@x.tw').status_code)
+th = [threading.Thread(target=race, args=x) for x in sess]; [t.start() for t in th]; [t.join() for t in th]
+ok('搶訂', '8 人同時訂同一時段只成立 1 筆', sorted(res).count(201) == 1, sorted(res))
+
+# ── 權限與紀錄 ──
+A.post(f'{B}/admin/api/accounts', json={'username': 'qastaff', 'password': 'pw123456', 'role': 'staff', 'display_name': 'QA員工', 'permissions': ['bookings'], 'is_active': True})
+S = requests.Session(); S.post(f'{B}/admin/api/login', json={'username': 'qastaff', 'password': 'pw123456'})
+ok('權限', '員工不能刪登入紀錄', S.delete(f'{B}/admin/api/login-logs/1').status_code == 403)
+codes = [requests.post(f'{B}/admin/api/login', json={'username': 'nobody', 'password': 'x'}).status_code for _ in range(6)]
+ok('安全', '後台登入失敗 5 次後鎖定', codes[-1] == 429, codes)
+au = j(A.get(f'{B}/admin/api/audit-logs?q=優惠券'))
+ok('操作紀錄', '後台新增優惠券有記錄', au.get('total', 0) >= 1, au)
+au2 = j(A.get(f'{B}/admin/api/audit-logs?user=admin&q=會員'))
+ok('操作紀錄', '密碼內容已遮蔽', all('pw123456' not in l['detail'] for l in au2.get('logs', [])))
+
+# ── SEO ──
+if V2_HOST:
+    h = requests.get(f'{B}/', headers={'Host': V2_HOST}).text
+    ok('SEO', '新版首頁有描述與分享卡片', 'og:title' in h and 'name="description"' in h and 'application/ld+json' in h)
+ok('SEO', 'robots.txt', 'Sitemap:' in requests.get(f'{B}/robots.txt').text)
+ok('SEO', 'sitemap.xml', '<urlset' in requests.get(f'{B}/sitemap.xml').text)
+
+# ── 刪除（含歷史紀錄）──
+r = A.delete(f'{B}/admin/api/members/{mid}?force=1')
+ok('會員', '刪除有點數／優惠券／兌換紀錄的會員', r.ok, r.text)
+
+bad = [x for x in R if not x[2]]
+print(f'\n總計 {len(R)} 項：通過 {len(R) - len(bad)}，失敗 {len(bad)}')
+for b in bad:
+    print('  失敗：', b[0], b[1])
+sys.exit(1 if bad else 0)

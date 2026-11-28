@@ -37,7 +37,14 @@ function wd(ds) { return WD[new Date(ds + 'T00:00:00Z').getUTCDay()]; }
 function crossDay(b) { return b.end <= b.start; }
 function timeLabel(b) { return `${b.start.slice(0, 2)}–${b.end.slice(0, 2)}${b.end.slice(3) !== '00' ? ':' + b.end.slice(3) : ''}`; }
 function roomPhotos(r) { return (r.photos && r.photos.length ? r.photos : (r.photo_url ? [r.photo_url] : [])); }
-function bg(el, url) { if (el && url) el.style.backgroundImage = `url("${String(url).replace(/"/g, '%22')}")`; }
+// Cloudinary 圖片自動壓縮（格式、品質、尺寸依裝置），其他來源原樣使用
+function imgOpt(url, w = 1200) {
+  url = String(url || '');
+  if (url.includes('res.cloudinary.com') && url.includes('/image/upload/') && !url.includes('/upload/f_auto'))
+    return url.replace('/image/upload/', `/image/upload/f_auto,q_auto,c_limit,w_${w}/`);
+  return url;
+}
+function bg(el, url, w = 1400) { if (el && url) el.style.backgroundImage = `url("${imgOpt(url, w).replace(/"/g, '%22')}")`; }
 
 // ══ 初始化 ══
 document.addEventListener('DOMContentLoaded', async () => {
@@ -53,6 +60,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   S.rooms = Array.isArray(rooms.data) ? rooms.data : [];
   S.cfg = cfg.data || { blocks: [], combos: [] };
   S.me = me.ok ? me.data : null;
+  handlePaymentReturn();
   initLine();
 
   renderSite();
@@ -98,7 +106,7 @@ function renderSpaces() {
   $('space-tabs').querySelectorAll('.tab').forEach(b => b.onclick = () => { _spaceTab = b.dataset.t; renderSpaces(); });
   const list = S.rooms.filter(r => _spaceTab === '全部' || r.room_type === _spaceTab);
   $('space-list').innerHTML = list.length ? list.map(r => {
-    const p = roomPhotos(r)[r.cover_index || 0] || roomPhotos(r)[0];
+    const p = imgOpt(roomPhotos(r)[r.cover_index || 0] || roomPhotos(r)[0], 700);
     const meta = [r.capacity_label || (r.capacity ? r.capacity + ' 人' : ''), r.floor].filter(Boolean).join('．');
     return `<article class="space" data-id="${r.id}">
       <div class="space-ph" ${p ? `style="background-image:url('${esc(p)}')"` : ''}>${p ? '' : esc((r.name || '').slice(0, 1))}</div>
@@ -238,7 +246,12 @@ async function submitBooking() {
   btn.disabled = false; btn.textContent = '確認預約';
   if (!ok || !data.success) { showErr('rv-err', data.error || '預約失敗，請稍後再試'); loadBlocks(); return; }
   const b = data.booking || {};
-  toast('預約成功！');
+  if (data.payment_url) {   // 需線上付款：前往付款頁
+    toast('預約已建立，前往付款…');
+    setTimeout(() => { location.href = data.payment_url; }, 900);
+    return;
+  }
+  toast(b.status === 'confirmed' ? '預約成功！' : '預約已送出，待確認');
   $('f-note').value = ''; $('f-purpose').value = '';
   loadBlocks();
   openMyBookings(b.booking_number);
@@ -319,6 +332,8 @@ async function doRegister() {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(body.email)) return showErr('r-err', 'Email 格式不正確');
   if (!/^09[0-9]{8}$/.test(body.phone.replace(/[-\s]/g, ''))) return showErr('r-err', '手機號碼格式不正確（例：0912345678）');
   if (body.password.length < 6) return showErr('r-err', '密碼至少 6 碼');
+  if (!$('r-agree').checked) return showErr('r-err', '請先閱讀並同意隱私權政策');
+  body.privacy_agree = true;
   const { ok, data } = await postJSON('/api/members/register', body);
   if (!ok) return showErr('r-err', data.error || '註冊失敗');
   _regMemberId = data.member_id;
@@ -350,13 +365,33 @@ async function openMyBookings(highlight) {
     try { segs = b.segments ? JSON.parse(b.segments) : []; } catch {}
     const times = segs.length ? segs.map(s => `${s.start}–${s.end}`).join('、') : `${b.start_time}–${b.end_time}`;
     const canCancel = ['pending', 'confirmed'].includes(b.status) && b.date >= today;
+    const unpaid = b.payment_status === 'unpaid' && b.status === 'pending';
+    const payTag = b.payment_status === 'paid' ? `<span class="bk-pay paid">已付款 ${money(b.payment_amount)}</span>`
+      : unpaid ? `<span class="bk-pay unpaid">待付款 ${money(b.payment_amount)}</span>`
+      : b.payment_status === 'refunded' ? '<span class="bk-pay">已退款</span>' : '';
     return `<div class="bk" ${b.booking_number === highlight ? 'style="outline:2px solid var(--gold)"' : ''}>
       <div class="bk-t">${esc(b.room_name)}</div><span class="bk-st ${esc(b.status)}">${esc(ST[b.status] || b.status)}</span>
-      <div class="bk-s">${esc(b.date)}（${wd(b.date)}）${esc(times)}．${money(b.total_price)}<br>訂單編號 ${esc(b.booking_number)}</div>
+      <div class="bk-s">${esc(b.date)}（${wd(b.date)}）${esc(times)}．${money(b.total_price)} ${payTag}<br>訂單編號 ${esc(b.booking_number)}</div>
+      ${unpaid ? `<button class="bk-x" style="color:var(--gold-d)" onclick="payBooking(${b.id})">前往付款</button>` : ''}
       ${canCancel ? `<button class="bk-x" onclick="cancelBooking(${b.id})">取消預約</button>` : ''}
     </div>`;
   }).join('') : '<div class="muted">尚無預約紀錄</div>';
 }
+async function payBooking(id) {
+  const { ok, data } = await getJSON(`/api/bookings/${id}/pay-url`);
+  if (!ok) { alert(data.error || '無法付款'); openMyBookings(); return; }
+  location.href = data.payment_url;
+}
+// 從綠界付款頁返回：顯示結果
+function handlePaymentReturn() {
+  const q = new URLSearchParams(location.search);
+  const r = q.get('pay');
+  if (!r) return;
+  history.replaceState(null, '', location.pathname);
+  if (r === 'success') { toast('付款完成，預約已確認！'); if (S.me) setTimeout(() => openMyBookings(q.get('bn')), 600); }
+  else toast('付款未完成，可在「我的預約」重新付款');
+}
+
 async function cancelBooking(id) {
   if (!confirm('確定要取消這筆預約嗎？')) return;
   const { ok, data } = await postJSON(`/api/bookings/${id}/cancel`);

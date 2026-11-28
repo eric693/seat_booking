@@ -5445,13 +5445,13 @@ with app.app_context():
             su.password_plain = ADMIN_PASSWORD
             db.session.add(su)
             db.session.commit()
-            print(f'[migrate] superadmin created, pw={ADMIN_PASSWORD}')
+            print('[migrate] superadmin created')
         elif not su.check_password(ADMIN_PASSWORD):
             # 環境變數 ADMIN_PASSWORD 已更新，同步 hash
             su.set_password(ADMIN_PASSWORD)
             su.password_plain = ADMIN_PASSWORD
             db.session.commit()
-            print(f'[migrate] superadmin password synced to ADMIN_PASSWORD={ADMIN_PASSWORD}')
+            print('[migrate] superadmin password synced to ADMIN_PASSWORD')
     except Exception as e:
         db.session.rollback()
         print(f'[migrate] superadmin error: {e}')

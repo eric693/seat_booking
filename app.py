@@ -6236,7 +6236,8 @@ def chat_save_message():
         return jsonify({'error': 'invalid session_key'}), 400
     if not content or len(content) > 2000:
         return jsonify({'error': 'invalid content'}), 400
-    role = role if role in ('user', 'assistant') else 'user'
+    # 前台 AI 回覆送 'bot'：記為 assistant（以前被誤記成客人訊息，後台會看成客人自己說的）
+    role = 'assistant' if role in ('assistant', 'bot', 'ai') else 'user'
     s = ChatSession.query.filter_by(session_key=key).first()
     if not s:
         return jsonify({'error': 'session not found'}), 404

@@ -240,6 +240,13 @@ r = A.delete(f'{B}/admin/api/redemption/items/{iid}')
 ok('兌換', '刪除已被兌換的商品 → 改為停用', r.ok and j(r).get('deactivated'))
 
 # ── 客服 ──
+A.post(f'{B}/admin/api/site-content', json={'show_chat_widget': '0'})
+ok('客服', '關閉聊天視窗後無法建立對話', requests.post(f'{B}/api/chat/session', json={'session_key': 'qa_' + secrets.token_hex(12)}).status_code == 403)
+ok('客服', '關閉聊天視窗後 AI 不回應', requests.post(f'{B}/api/ai-chat', json={'messages': [{'role': 'user', 'content': '你好'}]}).status_code == 403)
+A.post(f'{B}/admin/api/site-content', json={'show_chat_widget': '1', 'ai_auto_reply': '0'})
+r = requests.post(f'{B}/api/ai-chat', json={'messages': [{'role': 'user', 'content': '請問怎麼查預約'}]})
+ok('客服', '關閉 AI 自動回覆時只回固定訊息', r.ok and '客服人員將盡快回覆' in j(r).get('reply', ''), r.text)
+A.post(f'{B}/admin/api/site-content', json={'ai_auto_reply': '1'})
 sk = 'qa_' + secrets.token_hex(12)
 requests.post(f'{B}/api/chat/session', json={'session_key': sk, 'visitor_name': 'QA訪客'})
 requests.post(f'{B}/api/chat/message', json={'session_key': sk, 'content': '你好'})

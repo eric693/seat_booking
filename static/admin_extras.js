@@ -137,6 +137,7 @@ const ADMIN_HELP = {
     <p><b>用途：</b>設定關鍵字自動回覆，LINE 機器人與網站聊天助理共用。</p>
     <ul>
       <li><b>新增：</b>在「新增 Q&A 自動回覆」填關鍵字（逗號分隔）與回覆內容，按「+ 新增」。也可從「範例 Q&A」套用。</li>
+      <li><b>注意個資：</b>AI 客服會參考這裡的所有內容回答客人，<b>不要放私人信箱、手機等不想公開的資料</b>。可到「文字內容 → AI 客服」關閉 AI 自動回覆。</li>
       <li><b>編輯／停用／刪除：</b>列表右側按鈕。</li>
       <li><b>搜尋／篩選：</b>依關鍵字或內容搜尋，依啟用狀態篩選。</li>
     </ul>`,
@@ -596,6 +597,15 @@ async function setupSettingsCards() {
       { key: 'reminder_text', label: '提醒內容', type: 'textarea', full: true, rows: 4,
         default: '【預約提醒】您明天（{date}）有一筆預約：\n{room}｜{time}\n預約編號：{number}\n如需取消請提前告知，期待您的光臨！',
         hint: '可用變數：{name} 姓名、{date} 日期、{room} 空間、{time} 時段、{number} 預約編號' },
+    ],
+  });
+  settingsCard({
+    page: 'content', title: 'AI 客服',
+    intro: 'AI 會參考「Q&A 問答設定」的內容自動回答客人（網站客服與 LINE 共用）。<b>請勿在 Q&A 中放入不想公開的個人資料</b>（私人信箱、手機等），AI 可能會轉告客人。',
+    before: ':scope > .help-box + *',
+    fields: [
+      { key: 'ai_auto_reply', label: '開啟 AI 自動回覆（網站＋LINE）', type: 'switch', default: '1', full: true,
+        hint: '關閉後只回覆 Q&A 關鍵字設定的固定內容；其他訊息回覆「已收到您的訊息，客服人員將盡快回覆您」，由真人在「聊天記錄」或 LINE 官方帳號後台回覆。網站客服視窗的顯示與否在下方「前台功能顯示設定」。' },
     ],
   });
   settingsCard({

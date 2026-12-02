@@ -1079,7 +1079,7 @@ input[list]::-webkit-calendar-picker-indicator { display: none !important; }
                   <input type="checkbox" id="c-show_chat_widget" style="display:none;">
                   <span style="font-size:14px;font-weight:500;">顯示前台聊天助理視窗</span>
                 </div>
-                <p style="font-size:12px;color:var(--ink-60);margin-top:10px;">關閉後，前台右下角的聊天按鈕將隱藏。</p>
+                <p style="font-size:12px;color:var(--ink-60);margin-top:10px;">關閉後，網站上所有客服入口（右下角按鈕、頁尾「線上客服」、會員中心「客服專區」）都會隱藏，也無法再傳送客服訊息。</p>
               </div>
             </div>
             <!-- 時段方案（新版前台） -->
@@ -6705,6 +6705,6 @@ window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); _pwaPr
 window.addEventListener('appinstalled', () => { document.getElementById('pwaInstallBtn').style.display = 'none'; toast('已安裝到桌面'); });
 async function pwaInstall() { if (!_pwaPrompt) return; _pwaPrompt.prompt(); await _pwaPrompt.userChoice; _pwaPrompt = null; document.getElementById('pwaInstallBtn').style.display = 'none'; }
 </script>
-<script src="/static/admin_extras.js?v=20261202"></script>
+<script src="/static/admin_extras.js?v=20261202b"></script>
 </body>
 </html>

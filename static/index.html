@@ -2094,6 +2094,8 @@ body.mod-terms .m-off-terms { display: none !important; }
 body:not(.mod-support) .m-support { display: none !important; }
 body.mod-support .m-off-support { display: none !important; }
 body.logged-in .guest-only { display: none !important; }
+/* 後台關閉聊天視窗時，所有客服入口一併隱藏 */
+body.chat-off .chat-entry, body.chat-off #ai-chat-btn, body.chat-off #ai-chat-panel { display: none !important; }
 
 /* 精簡模式：英雄區右側「預約流程」卡 */
 .hvc-steps { display: flex; flex-direction: column; position: relative; }
@@ -2250,7 +2252,7 @@ body:not(.ma-on) .footer-cols { grid-template-columns: repeat(auto-fit, minmax(1
 </style>
 <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.5/dist/JsBarcode.all.min.js"></script>
 </head>
-<body>
+<body class="chat-off">
 
 <!-- SECONDARY NAV -->
 <nav class="sub-nav">
@@ -3084,7 +3086,7 @@ body:not(.ma-on) .footer-cols { grid-template-columns: repeat(auto-fit, minmax(1
           <span class="mc-menu-label">帳號設定</span>
           <span class="mc-menu-arrow" style="margin-left:auto;">›</span>
         </div>
-        <div class="mc-menu-item m-support" onclick="toggleAiChat(); closeMemberCenter();">
+        <div class="mc-menu-item m-support chat-entry" onclick="toggleAiChat(); closeMemberCenter();">
           <div class="mc-menu-icon-wrap" style="background:#e8eaf6;">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#3949ab" stroke-width="1.8" stroke-linecap="round"><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/></svg>
           </div>
@@ -3419,7 +3421,7 @@ body:not(.ma-on) .footer-cols { grid-template-columns: repeat(auto-fit, minmax(1
       <div class="m-support">
         <div class="footer-col-title">客服支援</div>
         <ul class="footer-col-links">
-          <li><span onclick="toggleAiChat()">線上客服</span></li>
+          <li class="chat-entry"><span onclick="toggleAiChat()">線上客服</span></li>
           <li><a id="footer-email-link" href="#">聯絡我們</a></li>
           <li><span>常見問題</span></li>
           <li><span>預約須知</span></li>
@@ -3690,6 +3692,7 @@ async function loadContent() {
     }
     // 聊天視窗顯示控制（預設隱藏，需後台啟用或點選「線上客服」才顯示）
     _chatWidgetEnabled = c.show_chat_widget === '1';
+    document.body.classList.toggle('chat-off', !_chatWidgetEnabled);
 
     const chatBtn   = document.getElementById('ai-chat-btn');
     const chatPanel = document.getElementById('ai-chat-panel');
@@ -4872,6 +4875,7 @@ let _aiRoomsCache = [];
 let _chatWidgetEnabled = false;   // controlled by admin show_chat_widget setting
 
 function toggleAiChat() {
+  if (!_chatWidgetEnabled && !_aiChatOpen) return;   // 後台已關閉客服：不開啟
   _aiChatOpen = !_aiChatOpen;
   const panel = document.getElementById('ai-chat-panel');
   const btn   = document.getElementById('ai-chat-btn');

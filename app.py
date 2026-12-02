@@ -4492,8 +4492,8 @@ def _detect_booking_intent(text: str) -> bool:
         return False
 def _line_ai_reply(uid: str, text: str) -> str:
     """呼叫 OpenAI，回傳給 LINE 的文字回覆"""
-    if not OPENAI_API_KEY:
-        return ''   # 沒設定就不用 AI，走原本流程
+    if not OPENAI_API_KEY or not _ai_reply_on():
+        return ''   # 沒設定或後台關閉 AI 自動回覆：不用 AI，走原本流程（顯示選單）
  
     # 取得或初始化對話記憶（最多保留 12 則）
     history = _line_ai_sessions.get(uid, [])
@@ -6213,6 +6213,8 @@ def admin_delete_line_qa(qid):
 @app.route('/api/chat/session', methods=['POST'])
 def chat_create_session():
     import re as _re
+    if not _chat_widget_on():
+        return jsonify({'error': '線上客服目前未開放'}), 403
     d = request.get_json() or {}
     key = d.get('session_key', '')
     if not key or len(key) < 20 or not _re.match(r'^[a-zA-Z0-9_\-]+$', key):
@@ -6228,6 +6230,8 @@ def chat_create_session():
 @app.route('/api/chat/message', methods=['POST'])
 def chat_save_message():
     import re as _re
+    if not _chat_widget_on():
+        return jsonify({'error': '線上客服目前未開放'}), 403
     d = request.get_json() or {}
     key  = d.get('session_key', '')
     role = d.get('role', 'user')
@@ -7032,15 +7036,31 @@ def admin_bulk_delete_blocked_slots():
 # ─────────────────────────────────────────────
 # Health Check（供 UptimeRobot / Render ping 用）
 # ─────────────────────────────────────────────
+def _chat_widget_on():
+    """網站客服視窗是否開放（後台「顯示前台聊天助理視窗」）。關閉時所有客服入口與 API 都停用。"""
+    return (SiteContent.get('show_chat_widget') or '0') == '1'
+
+
+def _ai_reply_on():
+    """AI 自動回覆是否開啟（後台「AI 自動回覆」，網站與 LINE 共用）。關閉時只回覆 Q&A 固定內容。"""
+    return (SiteContent.get('ai_auto_reply') or '1') != '0'
+
+
+_AI_OFF_REPLY = '已收到您的訊息，客服人員將盡快回覆您，謝謝！'
+
+
 @app.route('/api/ai-chat', methods=['POST'])
 def ai_chat():
     """AI 預約助理 - 使用 OpenAI API"""
-    if not OPENAI_API_KEY:
-        return jsonify({'error': 'AI 助理尚未設定，請聯繫管理員。'}), 503
+    if not _chat_widget_on():
+        return jsonify({'error': '線上客服目前未開放'}), 403
 
-    data = request.get_json()
-    messages = data.get('messages', [])
-    system_prompt = data.get('system', '')
+    data = request.get_json() or {}
+    messages = [m for m in (data.get('messages') or []) if isinstance(m, dict)][-12:]
+    for m in messages:
+        m['content'] = str(m.get('content', ''))[:1000]
+    # 前台送來的 system 只取前 2000 字，避免被拿來當免費的 AI 服務
+    system_prompt = str(data.get('system', '') or '')[:2000]
 
     # 將後台 Q&A 規則注入 system prompt，確保與 LINE bot 回覆一致
     qa_rules = _get_qa_rules_text()
@@ -7074,6 +7094,10 @@ def ai_chat():
                         return jsonify({'reply': qa.reply})
         except Exception as e:
             print(f'[web ai-chat Q&A match error] {e}')
+
+    # AI 自動回覆關閉（或未設定 AI）：不讓 AI 產生內容
+    if not _ai_reply_on() or not OPENAI_API_KEY:
+        return jsonify({'reply': _AI_OFF_REPLY})
  
     payload = {
         'model': 'gpt-4o-mini',

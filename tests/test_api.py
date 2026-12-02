@@ -115,6 +115,9 @@ requests.post(f'{B}/api/members/forgot-password', json={'account': 'newc@x.tw'})
 rt = psql("select reset_token from members where email='newc@x.tw'")
 ok('忘記密碼', '重設後新密碼可登入', requests.post(f'{B}/api/members/reset-password', json={'token': rt, 'password': 'pw999999'}).ok and
    requests.post(f'{B}/api/members/login', json={'account': 'newc@x.tw', 'password': 'pw999999'}).ok)
+ml = j(A.get(f'{B}/admin/api/email-logs?q=newc@x.tw'))
+ok('寄信紀錄', '註冊驗證信有記錄（收件人、類型）', any(l['to_addr'] == 'newc@x.tw' and l['category'] == '帳號驗證' for l in ml.get('logs', [])), ml)
+ok('寄信紀錄', '可依結果篩選', A.get(f'{B}/admin/api/email-logs?result=0').ok)
 ok('隱私權', '政策頁', requests.get(f'{B}/privacy').ok and '隱私權政策' in requests.get(f'{B}/privacy').text)
 
 # ── 預約：網站 ──

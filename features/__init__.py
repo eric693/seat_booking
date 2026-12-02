@@ -4,7 +4,7 @@ app.py 在建立資料表之前 `import features`。
 """
 import app as A
 
-from . import common, audit, automation, payments, seo_privacy  # noqa: F401
+from . import common, audit, automation, payments, seo_privacy, email_log  # noqa: F401
 
 # 提供給 app.py 呼叫的函式
 A.after_booking_created = automation.after_booking_created

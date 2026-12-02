@@ -163,6 +163,7 @@ const ADMIN_HELP = {
     <ul>
       <li><b>搜尋／篩選：</b>依帳號、成功／失敗、日期區間。</li>
       <li>若看到不認識的 IP 或大量失敗，請盡快更改密碼。</li>
+      <li><b>寄信紀錄（頁面最下方）：</b>系統寄出的每一封信（收件人、主旨、時間、成功或失敗、觸發來源）都會記錄，可搜尋與篩選。</li>
       <li><b>後台操作紀錄（頁面下方）：</b>每位員工在後台的新增、修改、刪除都會記錄（密碼類內容自動遮蔽），可依帳號、動作、日期查詢。</li>
     </ul>
     <p class="help-note">登入紀錄是安全稽核資料，只有超級管理員能刪除（單筆或「批次刪除」某日期之前的紀錄）。</p>`,
@@ -493,7 +494,7 @@ window.addEventListener('beforeunload', e => { if (_dirty) { e.preventDefault();
     if (_dirty && !confirm('這一頁有尚未儲存的變更，確定要離開嗎？')) return;
     _dirty = false;
     const r = _sp(id, el);
-    if (id === 'logs' && typeof loadAuditLogs === 'function') loadAuditLogs();   // 每次進入都顯示最新操作紀錄
+    if (id === 'logs' && typeof loadAuditLogs === 'function') { loadAuditLogs(); loadEmailLogs(); }   // 每次進入都顯示最新紀錄
     return r;
   };
 })();
@@ -646,6 +647,42 @@ async function loadAuditLogs() {
   } catch { el.textContent = '載入失敗'; }
 }
 
+// ══════════════════════════════════════════════
+// 9. 寄信紀錄
+// ══════════════════════════════════════════════
+function setupEmailLogCard() {
+  const host = document.getElementById('page-logs');
+  if (!host || host.querySelector('[data-maillog]')) return;
+  host.insertAdjacentHTML('beforeend', `<div class="card" data-maillog style="margin-top:20px;">
+    <div class="card-head"><div class="card-title">寄信紀錄</div><button class="btn btn-outline btn-sm" onclick="loadEmailLogs()">重新載入</button></div>
+    <div class="card-body">
+      <div style="font-size:12px;color:var(--ink-60);margin-bottom:10px;">系統寄出的每一封信（註冊驗證、預約確認、提醒、重設密碼等）都會記錄在這裡。</div>
+      <div class="lt-bar">
+        <input type="search" id="ml-q" placeholder="搜尋收件人或主旨…" oninput="clearTimeout(window._mlT);window._mlT=setTimeout(loadEmailLogs,300)">
+        <select id="ml-result" onchange="loadEmailLogs()"><option value="">全部結果</option><option value="1">寄出成功</option><option value="0">寄送失敗</option></select>
+        <select id="ml-cat" onchange="loadEmailLogs()"><option value="">全部類型</option><option>帳號驗證</option><option>預約確認</option><option>預約通知</option><option>預約提醒</option><option>預約取消</option><option>重設密碼</option><option>帳號停用</option><option>其他</option></select>
+        <input type="date" id="ml-from" onchange="loadEmailLogs()"><input type="date" id="ml-to" onchange="loadEmailLogs()">
+      </div>
+      <div id="ml-list" style="font-size:13px;">載入中…</div>
+    </div></div>`);
+  loadEmailLogs();
+}
+async function loadEmailLogs() {
+  const q = new URLSearchParams();
+  [['q', 'ml-q'], ['result', 'ml-result'], ['category', 'ml-cat'], ['from', 'ml-from'], ['to', 'ml-to']].forEach(([k, id]) => { const v = document.getElementById(id)?.value; if (v) q.set(k, v); });
+  const el = document.getElementById('ml-list'); if (!el) return;
+  try {
+    const d = await (await fetch('/admin/api/email-logs?' + q)).json();
+    el.innerHTML = d.logs && d.logs.length ? `<div style="color:var(--ink-60);margin-bottom:8px;">共 ${d.total} 封</div><div class="tbl-wrap"><table>
+      <thead><tr><th>時間</th><th>收件人</th><th>類型</th><th>主旨</th><th>結果</th><th>觸發來源</th></tr></thead><tbody>` +
+      d.logs.map(l => `<tr><td style="white-space:nowrap;">${l.created_at}</td><td>${xmEsc(l.to_addr)}</td><td style="white-space:nowrap;">${xmEsc(l.category)}</td>
+        <td style="max-width:320px;">${xmEsc(l.subject)}</td>
+        <td>${l.success ? '<span style="color:var(--green);">寄出</span>' : `<span style="color:var(--red);" title="${xmEsc(l.error)}">失敗</span>`}</td>
+        <td style="font-size:12px;color:var(--ink-60);">${xmEsc(l.source)}${l.ip_address ? '<br>' + xmEsc(l.ip_address) : ''}</td></tr>`).join('') + '</tbody></table></div>'
+      : '<div style="color:var(--ink-60);padding:20px;text-align:center;">沒有符合的寄信紀錄</div>';
+  } catch { el.textContent = '載入失敗'; }
+}
+
 function adminExtrasInit() {
   injectHelp();
   setupListTools();
@@ -653,6 +690,7 @@ function adminExtrasInit() {
   detectSuperadmin();
   setupSettingsCards();
   setupAuditCard();
+  setupEmailLogCard();
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', adminExtrasInit);
 else adminExtrasInit();

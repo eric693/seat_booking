@@ -40,7 +40,7 @@ const ADMIN_HELP = {
       <li><b>會員專區顯示設定：</b>每個區塊可設「所有人／僅指定會員／隱藏」。</li>
       <li><b>預約提示訊息：</b>可自訂預約失敗時跳出的文字，{start}、{min} 等會自動帶入。</li>
       <li><b>預約自動化：</b>可設定新預約自動確認、使用前一天自動提醒（LINE＋Email）與提醒內容。</li>
-      <li><b>SEO 與隱私權政策：</b>設定搜尋／分享顯示的說明與圖片，並編輯隱私權政策內容。</li>
+      <li><b>SEO 與隱私權政策：</b>可關閉「允許搜尋引擎收錄」讓網站不出現在 Google 搜尋結果；設定搜尋／分享顯示的說明與圖片；編輯隱私權政策內容。</li>
       <li><b>AI 客服：</b>開關「AI 自動回覆」（網站與 LINE 共用）。關閉後 AI 不再自行回答，只回覆 Q&A 固定內容，其他訊息回「客服人員將盡快回覆」。</li>
       <li><b>前台功能顯示設定：</b>「顯示前台聊天助理視窗」關閉時，網站上所有客服入口（右下角按鈕、頁尾「線上客服」、會員中心「客服專區」）都會隱藏，客人也無法傳送客服訊息。</li>
     </ul>`,
@@ -615,6 +615,10 @@ async function setupSettingsCards() {
     page: 'content', title: 'SEO 與隱私權政策',
     intro: '設定搜尋引擎與分享到 LINE／Facebook 時顯示的說明與圖片，以及網站的隱私權政策內容（<a href="/privacy" target="_blank">查看頁面</a>）。',
     fields: [
+      { key: 'search_indexing', label: '允許搜尋引擎收錄（Google 等）', type: 'switch', default: '0', full: true,
+        hint: '關閉後，網站每一頁都會標示「不要收錄」，Google 下次讀取時會從搜尋結果移除（通常數天至數週）。想更快移除，可填下方 Google 驗證檔名後，到 Google Search Console 的「移除」工具申請。' },
+      { key: 'google_verification_file', label: 'Google Search Console 驗證檔名', full: true, placeholder: '例：google1234abcd5678.html',
+        hint: '在 Search Console 新增資源 → 選「HTML 檔案」驗證 → 只要把下載檔案的「檔名」貼在這裡並儲存，再回 Search Console 按「驗證」。' },
       { key: 'seo_description', label: '網站說明（搜尋結果／分享卡片，約 50–150 字）', type: 'textarea', rows: 3, full: true, placeholder: '留空則使用 Hero 說明文字' },
       { key: 'seo_image', label: '分享圖片網址', full: true, placeholder: '留空則使用第一間空間的封面照片' },
       { key: 'contact_address', label: '地址（顯示於搜尋結果）', full: true },

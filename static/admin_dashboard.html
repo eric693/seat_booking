@@ -6705,6 +6705,6 @@ window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); _pwaPr
 window.addEventListener('appinstalled', () => { document.getElementById('pwaInstallBtn').style.display = 'none'; toast('已安裝到桌面'); });
 async function pwaInstall() { if (!_pwaPrompt) return; _pwaPrompt.prompt(); await _pwaPrompt.userChoice; _pwaPrompt = null; document.getElementById('pwaInstallBtn').style.display = 'none'; }
 </script>
-<script src="/static/admin_extras.js?v=20261202c"></script>
+<script src="/static/admin_extras.js?v=20261204b"></script>
 </body>
 </html>

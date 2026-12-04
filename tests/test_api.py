@@ -300,7 +300,17 @@ ok('操作紀錄', '密碼內容已遮蔽', all('pw123456' not in l['detail'] fo
 if V2_HOST:
     h = requests.get(f'{B}/', headers={'Host': V2_HOST}).text
     ok('SEO', '新版首頁有描述與分享卡片', 'og:title' in h and 'name="description"' in h and 'application/ld+json' in h)
-ok('SEO', 'robots.txt', 'Sitemap:' in requests.get(f'{B}/robots.txt').text)
+ok('SEO', '預設不收錄：首頁回傳 noindex', 'noindex' in requests.get(f'{B}/').headers.get('X-Robots-Tag', ''))
+ok('SEO', 'robots.txt 擋後台', 'Disallow: /admin' in requests.get(f'{B}/robots.txt').text)
+A.post(f'{B}/admin/api/site-content', json={'search_indexing': '0'})
+r0 = requests.get(f'{B}/')
+ok('SEO', '關閉收錄：首頁回傳 noindex 標頭', 'noindex' in r0.headers.get('X-Robots-Tag', ''), r0.headers)
+ok('SEO', '關閉收錄：robots 不擋爬取、不提供 sitemap', 'Sitemap:' not in requests.get(f'{B}/robots.txt').text and 'Disallow: /\n' not in requests.get(f'{B}/robots.txt').text)
+ok('SEO', '關閉收錄：sitemap 不列網址', '<loc>' not in requests.get(f'{B}/sitemap.xml').text)
+A.post(f'{B}/admin/api/site-content', json={'search_indexing': '1', 'google_verification_file': 'google0123abcd.html'})
+ok('SEO', '開啟收錄：首頁無 noindex', 'noindex' not in requests.get(f'{B}/').headers.get('X-Robots-Tag', ''))
+ok('SEO', 'Google 驗證檔可讀取', requests.get(f'{B}/google0123abcd.html').text == 'google-site-verification: google0123abcd.html')
+ok('SEO', '後台一律 noindex', 'noindex' in requests.get(f'{B}/admin').headers.get('X-Robots-Tag', ''))
 ok('SEO', 'sitemap.xml', '<urlset' in requests.get(f'{B}/sitemap.xml').text)
 
 # ── 刪除（含歷史紀錄）──

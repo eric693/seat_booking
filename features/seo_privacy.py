@@ -17,6 +17,22 @@ def v2_enabled():
     return os.environ.get('V2_ENABLED', '1') != '0'
 
 
+def indexing_allowed():
+    """後台「允許搜尋引擎收錄」（site_content: search_indexing）。預設不收錄，需在後台開啟才會出現在搜尋結果。"""
+    return setting('search_indexing', '0') == '1'
+
+
+@A.app.after_request
+def _robots_header(resp):
+    """關閉收錄時，所有回應加上 X-Robots-Tag，讓搜尋引擎移除並不再收錄。"""
+    try:
+        if not indexing_allowed() or request.path.startswith(('/admin', '/dashboard', '/pay/', '/internal/')):
+            resp.headers['X-Robots-Tag'] = 'noindex, nofollow, noarchive'
+    except Exception:
+        pass
+    return resp
+
+
 def cloudinary_opt(url, width=1200):
     """Cloudinary 圖片自動格式／品質／尺寸（其他來源原樣回傳）。"""
     if url and 'res.cloudinary.com' in url and '/image/upload/' in url and '/upload/f_auto' not in url:
@@ -60,20 +76,32 @@ def render_v2_index():
             + (f'<meta property="og:image" content="{e(img)}">\n<meta name="twitter:image" content="{e(img)}">\n' if img else '')
             + f'<meta name="twitter:card" content="summary_large_image">\n'
             f'<script type="application/ld+json">{json.dumps(ld, ensure_ascii=False)}</script>\n')
+    if not indexing_allowed():
+        meta = '<meta name="robots" content="noindex, nofollow, noarchive">\n' + meta
     page = page.replace('<title>線上預約</title>', f'<title>{e(title)}</title>\n{meta}', 1)
     return Response(page, mimetype='text/html')
 
 
+@A.app.before_request
+def _google_verification_file():
+    """Google Search Console「HTML 檔案驗證」：後台填入檔名（例 google1234abcd.html）即可通過驗證。"""
+    fname = setting('google_verification_file', '').strip().lstrip('/')
+    if fname and re.fullmatch(r'google[0-9a-z]+\.html', fname) and request.path.lstrip('/') == fname:
+        return Response(f'google-site-verification: {fname}', mimetype='text/html')
+
+
 @A.app.route('/robots.txt')
 def robots_txt():
-    body = f'User-agent: *\nDisallow: /admin\nDisallow: /dashboard\nDisallow: /admin/api/\nDisallow: /internal/\nDisallow: /pay/\n' \
-           f'Sitemap: {site_url()}/sitemap.xml\n'
+    body = 'User-agent: *\nDisallow: /admin\nDisallow: /dashboard\nDisallow: /admin/api/\nDisallow: /internal/\nDisallow: /pay/\n'
+    # 關閉收錄時不擋爬取（Google 需讀到 noindex 才會移除），也不提供 sitemap
+    if indexing_allowed():
+        body += f'Sitemap: {site_url()}/sitemap.xml\n'
     return Response(body, mimetype='text/plain')
 
 
 @A.app.route('/sitemap.xml')
 def sitemap_xml():
-    urls = [site_url() + '/', site_url() + '/privacy']
+    urls = [site_url() + '/', site_url() + '/privacy'] if indexing_allowed() else []
     body = '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' + \
            ''.join(f'  <url><loc>{html.escape(u)}</loc></url>\n' for u in urls) + '</urlset>\n'
     return Response(body, mimetype='application/xml')

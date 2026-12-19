@@ -2110,6 +2110,11 @@ body.logged-in .guest-only { display: none !important; }
 .blk-btn:disabled { cursor:not-allowed; background:repeating-linear-gradient(45deg,#f6f4f1,#f6f4f1 6px,#efece7 6px,#efece7 12px); color:#aaa; }
 .blk-combos { margin-top:14px; font-size:13px; color:var(--ink-60); line-height:1.9; }
 .blk-combos s { color:#aaa; margin-right:4px; }
+.blk-combo-h { font-weight:600; color:var(--ink); margin-bottom:2px; }
+.blk-combo { display:flex; justify-content:space-between; gap:12px; padding:4px 0; border-bottom:1px dashed var(--border); }
+.blk-combo:last-child { border-bottom:none; }
+.blk-combo-p { white-space:nowrap; color:var(--ink); }
+.blk-full { display:block; font-size:12px; color:#b0b0b0; }
 /* 後台關閉聊天視窗時，所有客服入口一併隱藏 */
 body.chat-off .chat-entry, body.chat-off #ai-chat-btn, body.chat-off #ai-chat-panel { display: none !important; }
 
@@ -4568,13 +4573,13 @@ async function loadBlockPicker() {
       return `<button type="button" class="blk-btn" data-id="${htmlEsc(b.id)}" ${b.available ? '' : 'disabled'} onclick="toggleBlock('${htmlEsc(b.id)}')">
         <span class="blk-c">${htmlEsc((b.name || '?').slice(0, 1))}</span>
         <span><div class="blk-t"><b>${htmlEsc(b.name)}</b>　${htmlEsc(b.start)}–${htmlEsc(b.end)}${cross}</div>
-        <div class="blk-p">${b.available ? 'NT$ ' + Number(b.price).toLocaleString() : '已額滿／不開放'}</div></span></button>`;
+        <div class="blk-p">NT$ ${Number(b.price).toLocaleString()}${b.available ? '' : '<span class="blk-full">已額滿／不開放</span>'}</div></span></button>`;
     }).join('') || '<div style="color:var(--ink-60);">此空間尚未設定時段</div>';
     const bm = Object.fromEntries((cfg.blocks || []).map(b => [b.id, b]));
-    document.getElementById('blockCombos').innerHTML = (cfg.combos || []).length ? '優惠方案：' + cfg.combos.map(c => {
+    document.getElementById('blockCombos').innerHTML = (cfg.combos || []).length ? '<div class="blk-combo-h">優惠方案</div>' + cfg.combos.map(c => {
       const orig = c.blocks.reduce((t, id) => t + Number(bm[id]?.price || 0), 0);
-      return `${htmlEsc(c.name)}（${c.blocks.map(id => htmlEsc(bm[id]?.name || '?')).join('＋')}）${orig > c.price ? `<s>$${orig}</s>` : ''}$${c.price}`;
-    }).join('、') : '';
+      return `<div class="blk-combo">${htmlEsc(c.name)}（${c.blocks.map(id => htmlEsc(bm[id]?.name || '?')).join('＋')}）<span class="blk-combo-p">${orig > c.price ? `<s>$${orig}</s>` : ''}$${c.price}</span></div>`;
+    }).join('') : '';
   } catch { box.innerHTML = '<div style="color:var(--red);">查詢失敗，請稍後再試</div>'; }
 }
 async function toggleBlock(id) {

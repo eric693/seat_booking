@@ -191,7 +191,7 @@ async function loadBlocks() {
     <button class="blk" data-id="${esc(b.id)}" ${b.available ? '' : 'disabled'}>
       <span class="circ">${esc(b.name)}</span>
       <span><div class="blk-t">${esc(b.start)}–${esc(b.end)}${crossDay(b) ? '<small>（隔日）</small>' : ''}</div>
-      <div class="blk-p">${b.available ? '$' + esc(b.price) : '已額滿／不開放'}</div></span>
+      <div class="blk-p">$${esc(b.price)}${b.available ? '' : '．已額滿／不開放'}</div></span>
     </button>`).join('') || '<div class="muted">尚未設定時段</div>';
   $('rv-blocks').querySelectorAll('.blk').forEach(b => b.onclick = () => {
     const id = b.dataset.id;

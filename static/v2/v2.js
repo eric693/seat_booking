@@ -142,7 +142,8 @@ function renderPricing() {
   $('price-combo').innerHTML = (cfg.combos || []).length ? cfg.combos.map(c => `
     <div class="prow"><span class="lbl">${esc(c.name)}</span>
       <span class="combo-blks">${c.blocks.map(id => `<span class="circ">${esc(bm[id]?.name || '?')}</span>`).join('<span class="plus">＋</span>')}</span>
-      <span class="dots"></span><span class="amt">$${esc(c.price)}</span></div>`).join('')
+      <span class="dots"></span>${(() => { const orig = c.blocks.reduce((t, id) => t + Number(bm[id]?.price || 0), 0);
+        return orig > Number(c.price) ? `<span class="orig">$${orig}</span>` : ''; })()}<span class="amt">$${esc(c.price)}</span></div>`).join('')
     : '<div class="muted">目前沒有組合優惠</div>';
   $('price-note').hidden = !S.rooms.some(r => r.block_prices);
 }

@@ -239,6 +239,31 @@ ok('預約方式', '防呆：兩種都關閉被擋', A.put(f'{B}/admin/api/rooms
 A.put(f'{B}/admin/api/rooms/{brid}', json={'allow_hourly': True, 'allow_block': False})
 ok('預約方式', '關閉時段後，時段預約被擋', book(M, room_id=brid, date=tw_date(61), blocks=['a1']).status_code == 400)
 
+# ── 預約限制 ──
+L = requests.Session()
+A.post(f'{B}/admin/api/members', json={'name': '限制測試', 'email': 'lim@x.tw', 'phone': '0966111222', 'password': 'pw123456'})
+L.post(f'{B}/api/members/login', json={'account': 'lim@x.tw', 'password': 'pw123456'})
+def lbook(date, **kw):
+    return book(L, room_id=rid, date=date, name='限制測試', phone='0966111222', email='lim@x.tw', **kw)
+A.post(f'{B}/admin/api/site-content', json={'booking_min_days_ahead': '1', 'booking_max_days_ahead': '1'})
+ok('預約限制', '只能訂隔天：今天被擋', lbook(tw_date(0)).status_code == 400)
+ok('預約限制', '只能訂隔天：後天被擋', lbook(tw_date(2)).status_code == 400)
+ok('預約限制', '前台讀得到日期範圍', j(requests.get(f'{B}/api/site-content')).get('booking_max_days_ahead') == '1')
+A.post(f'{B}/admin/api/site-content', json={'booking_min_days_ahead': '0', 'booking_max_days_ahead': '0', 'booking_limit_active': '2'})
+r1, r2 = lbook(tw_date(70)), lbook(tw_date(71))
+r3 = lbook(tw_date(72))
+ok('預約限制', '同時最多保留 2 筆：第 3 筆被擋', r1.status_code == 201 and r2.status_code == 201 and r3.status_code == 400 and '2 筆' in j(r3).get('error', ''), (r1.status_code, r2.status_code, r3.text))
+L.post(f"{B}/api/bookings/{j(r1)['booking']['id']}/cancel")
+ok('預約限制', '取消一筆後可再訂', lbook(tw_date(72)).status_code == 201)
+A.post(f'{B}/admin/api/site-content', json={'booking_limit_active': '0', 'booking_limit_per_day': '1'})
+ok('預約限制', '同一天最多 1 次', lbook(tw_date(71), **({'start_time': '19:00', 'end_time': '20:00'} if MODE == 'hourly' else {'blocks': ['night']})).status_code == 400)
+A.post(f'{B}/admin/api/site-content', json={'booking_limit_per_day': '0', 'booking_limit_per_month': '1'})
+_m = tw_date(200)[:7]
+r = lbook(_m + '-03'); r2 = lbook(_m + '-04')
+ok('預約限制', '每月最多 1 次：同月第 2 次被擋', r.status_code == 201 and r2.status_code == 400, (r.text[:80], r2.text[:120]))
+ok('預約限制', '後台代客預約不受限制', A.post(f'{B}/admin/api/bookings', json={'room_id': rid, 'date': _m + '-05', 'start_time': '09:00', 'end_time': '10:00', 'name': '限制測試', 'phone': '0966111222'}).status_code in (200, 201))
+A.post(f'{B}/admin/api/site-content', json={'booking_limit_per_month': '0'})
+
 # ── 優惠券 ──
 r = A.post(f'{B}/admin/api/coupons', json={'code': 'QA100', 'name': 'QA折100', 'discount_type': 'fixed', 'discount_value': 100, 'is_active': True})
 ok('優惠券', '新增', r.ok, r.text); cid = int(psql("select id from coupons where code='QA100'"))

@@ -2605,7 +2605,8 @@ def get_site_content():
             'points_per_amount', 'barcode_instructions',
             'label_booked', 'label_cleaning', 'label_blocked',
             'msg_min_hours_alert', 'msg_min_hours_warn', 'msg_min_hours_server', 'msg_advance_alert',
-            'msg_fragment_alert', 'msg_fragment_warn', 'msg_fragment_server']
+            'msg_fragment_alert', 'msg_fragment_warn', 'msg_fragment_server',
+            'booking_min_days_ahead', 'booking_max_days_ahead']
 
     data = {k: SiteContent.get(k) for k in keys}
     # 會員資料欄位顯示 / 標籤設定（後台「會員管理 → 會員資料欄位顯示設定」）
@@ -2893,6 +2894,11 @@ def create_booking():
             return jsonify({'error': '請選擇正確的日期'}), 400
         if data['date'] < (datetime.now(timezone.utc) + timedelta(hours=8)).strftime('%Y-%m-%d'):
             return jsonify({'error': '不能預約過去的日期'}), 400
+        # 預約限制（可預約日期範圍、每月／每日／未使用預約上限）
+        _lim = check_booking_limits(data['date'], member=_booking_member,
+                                    phone=(data.get('phone') or '').strip(), email=(data.get('email') or '').strip())
+        if _lim:
+            return jsonify({'error': _lim}), 400
 
         def _m(t):
             h, mn = map(int, t.split(':'))
@@ -3989,6 +3995,11 @@ def _handle_booking_flow(uid: str, rtok: str, text: str, lu):
             reply_line(rtok, [flex_input_date(sess.get('room_name', ''))])
             return True
 
+        _lim = check_booking_limits(date_str, member=Member.query.filter_by(line_user_id=uid).first(),
+                                    phone=lu.phone or '', line_uid=uid)
+        if _lim:
+            reply_line(rtok, [flex_not_found(_lim, '請重新輸入日期'), flex_input_date(sess.get('room_name', ''))])
+            return True
         _lr = Room.query.get(sess['room_id'])
         if _lr is not None and (_lr.allow_hourly is not False) and (LINE_BOOKING_MODE == 'hourly' or not _lr.allow_block):
             # 按小時：顯示可預約的整點時段
@@ -4174,6 +4185,12 @@ def _handle_booking_flow(uid: str, rtok: str, text: str, lu):
         return _line_submit_block_booking(uid, rtok, lu, sess)
 
     if step == 'confirm' and text == '確認送出預約':
+        _lim = check_booking_limits(sess['date'], member=Member.query.filter_by(line_user_id=uid).first(),
+                                    phone=sess.get('phone', ''), email=sess.get('email', ''), line_uid=uid)
+        if _lim:
+            _clear_sess(lu)
+            reply_line(rtok, [flex_not_found(_lim, '如有需要請洽客服')])
+            return True
         # 同一空間＋日期加鎖，防止 LINE 與網站同時搶同一時段
         with _get_booking_lock(sess['room_id'], sess['date']):
             # 最終衝突再確認（防止兩人同時搶同一時段）
@@ -4259,6 +4276,12 @@ def _handle_booking_flow(uid: str, rtok: str, text: str, lu):
 
 def _line_submit_block_booking(uid, rtok, lu, sess):
     """LINE 時段制預約送出：重新檢查、計價（組合優惠＋VIP）後建立訂單。"""
+    _lim = check_booking_limits(sess['date'], member=Member.query.filter_by(line_user_id=uid).first(),
+                                phone=sess.get('phone', ''), email=sess.get('email', ''), line_uid=uid)
+    if _lim:
+        _clear_sess(lu)
+        reply_line(rtok, [flex_not_found(_lim, '如有需要請洽客服')])
+        return True
     room = Room.query.get(sess['room_id'])
     with _get_booking_lock(room.id, sess['date']):
         cfg, avail, sel, price, labels = _line_block_state(room, sess['date'], sess.get('blocks'))

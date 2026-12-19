@@ -3663,6 +3663,9 @@ async function loadContent() {
     const c = await res.json();
     // 會員專區各區塊顯示設定（先套用，避免後續程式錯誤影響）
     try { _memberModuleModes = JSON.parse(c.member_modules || '{}'); } catch { _memberModuleModes = {}; }
+    _bookMinDays = parseInt(c.booking_min_days_ahead) || 0;
+    _bookMaxDays = parseInt(c.booking_max_days_ahead) || 0;
+    if (typeof renderCal === 'function' && state.roomId) renderCal();
     applyMemberAreaMode();
     Object.keys(_MSG_DEFAULTS).forEach(k => { if (c[k]) _msgTpl[k] = c[k]; });
     // helper: set text, hide element when empty
@@ -4004,7 +4007,8 @@ function renderCal() {
   for (let d = 1; d <= daysInMonth; d++) {
     const dt = new Date(y, m, d);
     const isToday = dt.toDateString() === today.toDateString();
-    const isPast = dt < today;
+    const _ahead = Math.round((dt - today) / 864e5);
+    const isPast = dt < today || (_bookMinDays && _ahead < _bookMinDays) || (_bookMaxDays && _ahead > _bookMaxDays);   // 含後台「可預約日期範圍」
     const ds = `${y}-${String(m+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
     const isSel = state.date === ds;
     // 整天被提前限制封鎖：當日最後時段的台灣時間 < 截止時間
@@ -5020,6 +5024,7 @@ document.getElementById('successModal').addEventListener('click', function(e) {
 let _aiChatOpen = false;
 let _aiChatHistory = [];
 let _aiRoomsCache = [];
+var _bookMinDays = 0, _bookMaxDays = 0;   // 後台「預約限制 → 可預約日期範圍」
 let _chatWidgetEnabled = false;   // controlled by admin show_chat_widget setting
 
 function toggleAiChat() {

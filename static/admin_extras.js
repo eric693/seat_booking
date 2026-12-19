@@ -39,6 +39,7 @@ const ADMIN_HELP = {
       <li><b>時段方案：</b>設定早／午／晚等時段的時間與價格，以及組合優惠價（例：早＋午 $250）。結束時間早於開始代表跨日（18:00–02:00）。</li>
       <li><b>會員專區顯示設定：</b>每個區塊可設「所有人／僅指定會員／隱藏」。</li>
       <li><b>預約提示訊息：</b>可自訂預約失敗時跳出的文字，{start}、{min} 等會自動帶入。</li>
+      <li><b>預約限制（防止亂訂）：</b>設定可預約的日期範圍（例如只能訂隔天），以及每位會員每月、每天、同時可保留的預約數量，防止單一會員把整個月訂完。</li>
       <li><b>預約自動化：</b>可設定新預約自動確認、使用前一天自動提醒（LINE＋Email）與提醒內容。</li>
       <li><b>SEO 與隱私權政策：</b>可關閉「允許搜尋引擎收錄」讓網站不出現在 Google 搜尋結果；設定搜尋／分享顯示的說明與圖片；編輯隱私權政策內容。</li>
       <li><b>AI 客服：</b>開關「AI 自動回覆」（網站與 LINE 共用）。關閉後 AI 不再自行回答，只回覆 Q&A 固定內容，其他訊息回「客服人員將盡快回覆」。</li>
@@ -600,6 +601,18 @@ async function setupSettingsCards() {
       { key: 'reminder_text', label: '提醒內容', type: 'textarea', full: true, rows: 4,
         default: '【預約提醒】您明天（{date}）有一筆預約：\n{room}｜{time}\n預約編號：{number}\n如需取消請提前告知，期待您的光臨！',
         hint: '可用變數：{name} 姓名、{date} 日期、{room} 空間、{time} 時段、{number} 預約編號' },
+    ],
+  });
+  settingsCard({
+    page: 'content', title: '預約限制（防止亂訂）',
+    intro: '限制客人自己在網站與 LINE 預約（後台代客建立的預約不受限制）。<b>每一項填 0 ＝ 不限制。</b>同一位會員以手機、Email、LINE 帳號辨識，已取消的預約不計。<br>例：「只能訂隔天」＝最早 1、最晚 1；「最多預約一週內、同時只能保留 2 筆」＝最晚 7、未使用上限 2。',
+    before: ':scope > .help-box + *',
+    fields: [
+      { key: 'booking_min_days_ahead', label: '最早可預約：今天起第幾天', type: 'number', default: '0', min: 0, max: 365, hint: '0＝今天就能訂；1＝最早隔天' },
+      { key: 'booking_max_days_ahead', label: '最晚可預約：今天起幾天內', type: 'number', default: '0', min: 0, max: 365, hint: '0＝不限；超過的日期在前台日曆會變灰' },
+      { key: 'booking_limit_active', label: '每位會員同時最多保留幾筆未使用的預約', type: 'number', default: '0', min: 0, max: 100, hint: '最能防止一個人把整個月訂完；用完或取消後才能再訂' },
+      { key: 'booking_limit_per_month', label: '每位會員每月最多預約幾次', type: 'number', default: '0', min: 0, max: 1000, hint: '依預約日期所在月份計算' },
+      { key: 'booking_limit_per_day', label: '每位會員同一天最多預約幾次', type: 'number', default: '0', min: 0, max: 100 },
     ],
   });
   settingsCard({

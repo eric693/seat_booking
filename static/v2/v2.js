@@ -155,11 +155,16 @@ function renderReserve() {
     || '<div class="muted">目前沒有可預約的空間</div>';
   $('rv-rooms').querySelectorAll('.chip').forEach(b => b.onclick = () => pickRoom(+b.dataset.id));
   const t = twToday();
-  $('rv-dates').innerHTML = Array.from({ length: 7 }, (_, i) => addDays(t, i)).map((d, i) =>
-    `<button class="chip" data-d="${d}"><b>${+d.slice(8)}</b><span>${i === 0 ? '今天' : '週' + wd(d)}</span></button>`).join('');
+  const minD = parseInt(S.site.booking_min_days_ahead) || 0, maxD = parseInt(S.site.booking_max_days_ahead) || 0;
+  const span = maxD ? Math.min(7, maxD - minD + 1) : 7;
+  const first = addDays(t, minD);
+  $('rv-dates').innerHTML = Array.from({ length: Math.max(1, span) }, (_, i) => addDays(first, i)).map((d) =>
+    `<button class="chip" data-d="${d}"><b>${+d.slice(8)}</b><span>${d === t ? '今天' : '週' + wd(d)}</span></button>`).join('');
   $('rv-dates').querySelectorAll('.chip').forEach(b => b.onclick = () => pickDate(b.dataset.d));
+  $('rv-date-input').min = first;
+  if (maxD) $('rv-date-input').max = addDays(t, maxD); else $('rv-date-input').removeAttribute('max');
   if (S.rooms.length === 1) pickRoom(S.rooms[0].id);
-  pickDate(t);
+  pickDate(first);
 }
 
 function pickRoom(id) {

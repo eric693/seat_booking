@@ -218,6 +218,23 @@ ok('付款', '後台手動標記已付款並確認', A.post(f'{B}/admin/api/book
 ok('付款', '會員取得付款連結（已付款者不需付）', M.get(f'{B}/api/bookings/{by}/pay-url').status_code == 400)
 A.post(f'{B}/admin/api/site-content', json={'payment_online_enabled': '0'})
 
+# ── 每間空間的預約方式與自訂時段 ──
+own = {'blocks': [{'id': 'm1', 'name': '上午', 'start': '09:00', 'end': '12:00', 'price': 111},
+                  {'id': 'a1', 'name': '下午', 'start': '13:00', 'end': '17:00', 'price': 222}],
+       'combos': [{'name': '全日', 'blocks': ['m1', 'a1'], 'price': 300}]}
+r = A.post(f'{B}/admin/api/rooms', json={'name': 'QA時段室', 'room_type': 't', 'capacity': 4, 'hourly_rate': 100,
+                                          'allow_hourly': False, 'allow_block': True, 'block_config': json.dumps(own, ensure_ascii=False)})
+brid = j(r).get('id'); ok('預約方式', '新增只開放時段的空間', r.status_code == 201, r.text)
+bl = j(requests.get(f'{B}/api/rooms/{brid}/blocks?date={tw_date(60)}'))
+ok('預約方式', '前台讀到此空間自訂的時段', [b['name'] for b in bl.get('blocks', [])] == ['上午', '下午'], bl)
+ok('預約方式', '自訂組合價', j(requests.get(f'{B}/api/rooms/{brid}/block-quote?blocks=m1,a1')).get('price') == 300)
+ok('預約方式', '只開放時段時，按小時預約被擋', book(M, room_id=brid, date=tw_date(60), start_time='09:00', end_time='11:00').status_code == 400)
+r = book(M, room_id=brid, date=tw_date(60), blocks=['m1'])
+ok('預約方式', '時段預約成立且金額正確', r.status_code == 201 and j(r).get('booking', {}).get('total_price') == 111, r.text)
+ok('預約方式', '防呆：兩種都關閉被擋', A.put(f'{B}/admin/api/rooms/{brid}', json={'allow_hourly': False, 'allow_block': False}).status_code == 400)
+A.put(f'{B}/admin/api/rooms/{brid}', json={'allow_hourly': True, 'allow_block': False})
+ok('預約方式', '關閉時段後，時段預約被擋', book(M, room_id=brid, date=tw_date(61), blocks=['a1']).status_code == 400)
+
 # ── 優惠券 ──
 r = A.post(f'{B}/admin/api/coupons', json={'code': 'QA100', 'name': 'QA折100', 'discount_type': 'fixed', 'discount_value': 100, 'is_active': True})
 ok('優惠券', '新增', r.ok, r.text); cid = int(psql("select id from coupons where code='QA100'"))

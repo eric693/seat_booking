@@ -1417,6 +1417,9 @@ class Room(db.Model):
     advance_minutes  = db.Column(db.Integer, default=0)   # 最短提前預約分鐘數（0=不限）
     prevent_fragment = db.Column(db.Boolean, default=False)  # 禁止預約後留下不足最低時數的零碎空檔（後台逐間開啟）
     block_prices     = db.Column(db.Text)   # 時段制：此空間自訂價格 JSON {"blocks":{id:價},"combos":{索引:價}}；空＝用全站價格
+    block_config     = db.Column(db.Text)   # 時段制：此空間自訂的完整時段方案（名稱／時間／價格／組合），優先於全站設定
+    allow_hourly     = db.Column(db.Boolean, default=True)    # 前台開放「按小時」預約
+    allow_block      = db.Column(db.Boolean, default=lambda: LINE_BOOKING_MODE == 'block')  # 前台開放「時段」預約
     sort_order  = db.Column(db.Integer, default=0)
     created_at  = db.Column(db.DateTime, default=tw_now)
     time_config = db.Column(db.Text)
@@ -1463,6 +1466,10 @@ class Room(db.Model):
             'advance_minutes': int(self.advance_minutes or 0),
             'prevent_fragment': bool(self.prevent_fragment),
             'block_prices': self.block_prices or '',
+            'allow_hourly': self.allow_hourly is not False,
+            'allow_block': bool(self.allow_block),
+            'block_config': self.block_config or '',
+            **_room_block_summary(self),
             'sort_order': self.sort_order or 0,
             'time_config': self.time_config or '',
         }
@@ -2041,6 +2048,11 @@ def _validate_room(d):
         pass
     if 'name' in d and not str(d.get('name') or '').strip():
         return '請填寫會議室名稱'
+    if d.get('block_config'):
+        _e = _validate_block_config(d['block_config'])
+        if _e: return _e
+    if 'allow_hourly' in d and 'allow_block' in d and not d['allow_hourly'] and not d['allow_block']:
+        return '「按小時」與「時段」預約至少要開放一種'
     if d.get('block_prices'):
         try:
             bp = json.loads(d['block_prices'])
@@ -2701,9 +2713,31 @@ def get_block_config():
     return cfg
 
 
+def _room_block_summary(room):
+    """前台卡片用：此空間生效中的時段方案與最低價。"""
+    try:
+        cfg = room_block_config(room)
+        prices = [int(b['price']) for b in cfg['blocks']]
+        return {'block_config_effective': json.dumps(cfg, ensure_ascii=False),
+                'block_from_price': min(prices) if prices else 0}
+    except Exception:
+        return {'block_config_effective': '', 'block_from_price': 0}
+
+
 def room_block_config(room):
-    """全站時段設定，套上此空間的自訂價格（若有）。"""
+    """此空間生效中的時段方案：空間自訂的完整方案 ＞ 全站方案＋空間自訂價格。"""
     import json as _j
+    if room is not None and room.block_config:
+        try:
+            own = _j.loads(room.block_config)
+            if isinstance(own, dict) and own.get('blocks'):
+                own.setdefault('combos', [])
+                g = get_block_config()
+                own.setdefault('title', g.get('title', ''))
+                own.setdefault('desc', g.get('desc', ''))
+                return own
+        except Exception:
+            pass
     cfg = get_block_config()
     try:
         ov = _j.loads(room.block_prices) if room is not None and room.block_prices else {}
@@ -2867,6 +2901,10 @@ def create_booking():
         # 時段制：前台傳 blocks（時段 id 陣列）
         _block_price = None
         _block_ids = [x for x in (data.get('blocks') or []) if isinstance(x, str)]
+        if _block_ids and not room.allow_block:
+            return jsonify({'error': '此空間未開放時段預約'}), 400
+        if not _block_ids and room.allow_hourly is False:
+            return jsonify({'error': '此空間只開放時段預約，請選擇時段'}), 400
         if _block_ids:
             _bcfg = room_block_config(room)
             _bmap = {b['id']: b for b in _bcfg['blocks']}
@@ -3951,7 +3989,8 @@ def _handle_booking_flow(uid: str, rtok: str, text: str, lu):
             reply_line(rtok, [flex_input_date(sess.get('room_name', ''))])
             return True
 
-        if LINE_BOOKING_MODE == 'hourly':
+        _lr = Room.query.get(sess['room_id'])
+        if _lr is not None and (_lr.allow_hourly is not False) and (LINE_BOOKING_MODE == 'hourly' or not _lr.allow_block):
             # 按小時：顯示可預約的整點時段
             booked = get_booked_slots(sess['room_id'], date_str)
             _room_adv = int((Room.query.get(sess['room_id']) or Room()).advance_minutes or 0)
@@ -5059,6 +5098,9 @@ def admin_add_room():
                  advance_minutes=int(d.get('advance_minutes', 0)),
                  prevent_fragment=bool(d.get('prevent_fragment', False)),
                  block_prices=d.get('block_prices') or None,
+                 block_config=d.get('block_config') or None,
+                 allow_hourly=bool(d.get('allow_hourly', True)),
+                 allow_block=bool(d.get('allow_block', LINE_BOOKING_MODE == 'block')),
                  description=d.get('description',''),
                  amenities=json.dumps(amenities, ensure_ascii=False),
                  floor=d.get('floor',''), photo_url=d.get('photo_url',''),
@@ -5081,7 +5123,7 @@ def admin_update_room(rid):
     if _e: return jsonify({'error': _e}), 400
     try:
         for f in ['name','room_type','capacity','capacity_min','hourly_rate','min_hours','cleaning_buffer',
-                  'advance_minutes','prevent_fragment','block_prices','description','floor','is_active','sort_order','time_config']:
+                  'advance_minutes','prevent_fragment','block_prices','block_config','allow_hourly','allow_block','description','floor','is_active','sort_order','time_config']:
             if f in d:
                 setattr(room, f, d[f])
         # 封面照片：同步進 photos 陣列並設為封面（前台以 photos 為準）
@@ -5833,6 +5875,12 @@ with app.app_context():
                 _conn.execute(db.text('ALTER TABLE rooms ADD COLUMN advance_minutes INTEGER DEFAULT 0'))
                 _conn.commit()
                 print('[migrate] 新增 rooms.advance_minutes 欄位')
+            for _col, _ddl in (('block_config', 'TEXT'), ('allow_hourly', 'BOOLEAN DEFAULT TRUE'),
+                               ('allow_block', 'BOOLEAN DEFAULT ' + ('TRUE' if LINE_BOOKING_MODE == 'block' else 'FALSE'))):
+                if _col not in _rm_cols:
+                    _conn.execute(db.text(f'ALTER TABLE rooms ADD COLUMN {_col} {_ddl}'))
+                    _conn.commit()
+                    print(f'[migrate] 新增 rooms.{_col} 欄位')
             if 'block_prices' not in _rm_cols:
                 _conn.execute(db.text('ALTER TABLE rooms ADD COLUMN block_prices TEXT'))
                 _conn.commit()

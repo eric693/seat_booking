@@ -57,7 +57,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     getJSON('/api/site-content'), getJSON('/api/rooms'), getJSON('/api/block-config'), getJSON('/api/members/me'),
   ]);
   S.site = site.data || {};
-  S.rooms = Array.isArray(rooms.data) ? rooms.data : [];
+  S.rooms = (Array.isArray(rooms.data) ? rooms.data : []).filter(r => r.allow_block !== false);   // 只列出開放時段預約的空間
   S.cfg = cfg.data || { blocks: [], combos: [] };
   S.me = me.ok ? me.data : null;
   handlePaymentReturn();

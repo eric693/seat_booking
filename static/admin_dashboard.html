@@ -2622,13 +2622,28 @@ input[list]::-webkit-calendar-picker-indicator { display: none !important; }
     <div class="fgrid">
       <div class="fg"><label>會議室名稱</label><input class="finput" type="text" id="rm-name" placeholder="例：精緻洽談室 A"></div>
       <div class="fg"><label>類型</label><input class="finput" type="text" id="rm-type" list="rm-type-list" placeholder="輸入或選擇類型" autocomplete="off" style="-webkit-appearance:none;appearance:none;"><datalist id="rm-type-list"><option>腦力激盪</option><option>洽談室</option><option>簡報廳</option><option>視訊會議</option><option>行政套房</option><option>培訓教室</option></datalist></div>
+      <div class="fg" style="grid-column:1/-1;margin-bottom:-6px;">
+        <label style="display:flex;align-items:center;gap:10px;cursor:pointer;font-size:15px;font-weight:700;color:var(--ink);">
+          <input type="checkbox" id="rm-allow-hourly" checked style="width:18px;height:18px;accent-color:var(--teal);" onchange="rmModeSync()">
+          開放「按小時」預約
+        </label>
+        <div style="font-size:12px;color:var(--ink-60);margin-top:4px;">勾選後，客人可在前台自選幾點到幾點，依下方「每小時費率」計價。</div>
+      </div>
       <div class="fg"><label>容納人數</label><div style="display:flex;gap:8px;align-items:center;"><input class="finput" type="number" id="rm-capacity-min" placeholder="最少（選填）" min="1" style="flex:1;"><span style="color:var(--ink-60);white-space:nowrap;">～</span><input class="finput" type="number" id="rm-capacity" placeholder="最多" min="1" style="flex:1;"><span style="color:var(--ink-60);white-space:nowrap;">人</span></div><div style="font-size:12px;color:var(--ink-60);margin-top:4px;">填寫最少人數可顯示「4～6 人」範圍</div></div>
       <div class="fg"><label>每小時費率（NT$）</label><input class="finput" type="number" id="rm-rate" placeholder="500" min="0"></div>
       <div class="fg"><label>最低預約時數 <span>（0 = 不限）</span></label><div style="display:flex;align-items:center;gap:8px;"><input class="finput" type="number" id="rm-min-hours" placeholder="1" min="0" step="0.5" style="flex:1;"><span style="color:var(--ink-60);white-space:nowrap;">小時</span></div></div>
       <div class="fg"><label>清潔緩衝時間 <span>（每筆預約結束後保留的清潔時間，0 = 不限）</span></label><div style="display:flex;align-items:center;gap:8px;"><input class="finput" type="number" id="rm-cleaning-buffer" placeholder="0" min="0" step="5" style="flex:1;"><span style="color:var(--ink-60);white-space:nowrap;">分鐘</span></div></div>
-      <div class="fg" style="grid-column:1/-1;">
-        <label>時段價格（新版前台）<span>（留空＝使用「內容編輯 → 時段方案」的價格）</span></label>
-        <div id="rm-block-prices" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px;margin-top:6px;"></div>
+      <div class="fg" style="grid-column:1/-1;border-top:1px solid var(--border);padding-top:16px;">
+        <label style="display:flex;align-items:center;gap:10px;cursor:pointer;font-size:15px;font-weight:700;color:var(--ink);">
+          <input type="checkbox" id="rm-allow-block" style="width:18px;height:18px;accent-color:var(--teal);" onchange="rmModeSync()">
+          開放「時段」預約（像 here：客人只能買下面設定的時段）
+        </label>
+        <div style="font-size:12px;color:var(--ink-60);margin-top:4px;line-height:1.7;">
+          時段名稱、時間、價格都可以自己打字設定，可新增或刪除。結束時間早於開始時間代表跨到隔天（例：18:00–02:00）。<br>
+          「組合優惠」：客人同時選了勾選的時段，就自動以組合價計算（例：早＋午 $250）。
+        </div>
+        <div id="rm-block-editor" style="margin-top:12px;"></div>
+        <input type="hidden" id="rm-block-prices">
       </div>
       <div class="fg" style="grid-column:1/-1;">
         <div style="display:flex;align-items:center;gap:10px;">
@@ -3375,7 +3390,9 @@ function openRoomModal() {
   document.getElementById('rm-min-hours').value = '1';
   document.getElementById('rm-cleaning-buffer').value = '0';
   document.getElementById('rm-prevent-fragment').checked = false;
-  renderRoomBlockPrices('');
+  document.getElementById('rm-allow-hourly').checked = true;
+  document.getElementById('rm-allow-block').checked = false;
+  loadRoomBlocks(null);
   document.getElementById('rm-advance-enabled').checked = false;
   document.getElementById('rm-advance-wrap').style.display = 'none';
   document.getElementById('rm-advance-minutes').value = '';
@@ -3390,27 +3407,71 @@ function openRoomModal() {
 }
 
 // ── 空間自訂時段價格 ──
-async function renderRoomBlockPrices(raw) {
-  const wrap = document.getElementById('rm-block-prices'); if (!wrap) return;
-  let ov = {}; try { ov = raw ? JSON.parse(raw) : {}; } catch {}
-  const bp = ov.blocks || {}, cp = ov.combos || {};
-  let cfg; try { cfg = await (await fetch('/api/block-config')).json(); } catch { wrap.innerHTML = ''; return; }
-  const names = Object.fromEntries(cfg.blocks.map(b => [b.id, b.name]));
-  const cell = (label, key, val, ph) => `<div style="display:flex;flex-direction:column;gap:3px;"><span style="font-size:12px;color:var(--ink-60);">${label}</span>
-    <input class="finput" type="number" min="0" data-rbp="${key}" value="${val ?? ''}" placeholder="${ph}" style="padding:7px 10px;font-size:13px;"></div>`;
-  wrap.innerHTML =
-    cfg.blocks.map(b => cell(`${b.name} ${b.start}–${b.end}`, 'b:' + b.id, bp[b.id], b.price)).join('') +
-    cfg.combos.map((c, i) => cell(`${c.name}（${c.blocks.map(x => names[x] || x).join('＋')}）`, 'c:' + i, cp[String(i)], c.price)).join('');
+// ── 空間自訂時段方案（名稱／時間／價格／組合）──
+let _rb = { blocks: [], combos: [] };
+const _rbEsc = v => String(v ?? '').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
+async function loadRoomBlocks(room) {
+  // 優先：此空間已存的方案；其次：目前生效中的方案（全站＋自訂價）；最後：全站方案
+  let cfg = null;
+  try { if (room && room.block_config) cfg = JSON.parse(room.block_config); } catch {}
+  if (!cfg || !cfg.blocks) { try { if (room && room.block_config_effective) cfg = JSON.parse(room.block_config_effective); } catch {} }
+  if (!cfg || !cfg.blocks) { try { cfg = await (await fetch('/api/block-config')).json(); } catch { cfg = { blocks: [], combos: [] }; } }
+  _rb = { blocks: (cfg.blocks || []).map(b => ({ ...b })), combos: (cfg.combos || []).map(c => ({ ...c, blocks: [...(c.blocks || [])] })) };
+  rbRender();
 }
-function collectRoomBlockPrices() {
-  const out = { blocks: {}, combos: {} }; let any = false;
-  document.querySelectorAll('#rm-block-prices [data-rbp]').forEach(el => {
-    if (el.value === '') return;
-    const [t, k] = el.dataset.rbp.split(/:(.+)/);
-    (t === 'b' ? out.blocks : out.combos)[k] = parseInt(el.value) || 0; any = true;
+function rbRender() {
+  const box = document.getElementById('rm-block-editor'); if (!box) return;
+  const inS = 'class="finput" style="padding:7px 9px;font-size:13px;"';
+  box.innerHTML = `
+    <div style="font-size:13px;font-weight:600;margin-bottom:6px;">時段</div>
+    <div style="display:grid;grid-template-columns:minmax(70px,1fr) 104px 104px 96px 36px;gap:6px;font-size:11px;color:var(--ink-60);margin-bottom:4px;"><span>名稱</span><span>開始</span><span>結束</span><span>價格 NT$</span><span></span></div>
+    ${_rb.blocks.map((b, i) => `<div style="display:grid;grid-template-columns:minmax(70px,1fr) 104px 104px 96px 36px;gap:6px;margin-bottom:6px;align-items:center;">
+      <input ${inS} data-rb="name" data-i="${i}" value="${_rbEsc(b.name)}" placeholder="早">
+      <input ${inS} type="time" data-rb="start" data-i="${i}" value="${_rbEsc(b.start)}">
+      <input ${inS} type="time" data-rb="end" data-i="${i}" value="${_rbEsc(b.end)}">
+      <input ${inS} type="number" min="0" data-rb="price" data-i="${i}" value="${_rbEsc(b.price)}">
+      <button type="button" class="btn btn-sm" style="background:#fff0ee;color:var(--red);border:1px solid #ffcdd2;" title="刪除此時段" onclick="rbSync();_rb.combos.forEach(c=>c.blocks=c.blocks.filter(x=>x!=='${b.id}'));_rb.blocks.splice(${i},1);rbRender()">✕</button>
+    </div>`).join('')}
+    <button type="button" class="btn btn-outline btn-sm" onclick="rbSync();_rb.blocks.push({id:'b'+Date.now().toString(36),name:'',start:'09:00',end:'12:00',price:0});rbRender()">＋ 新增時段</button>
+    <div style="font-size:13px;font-weight:600;margin:16px 0 6px;">組合優惠（選填）</div>
+    ${_rb.combos.map((c, i) => `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:6px;padding:7px 9px;border:1px solid var(--border);border-radius:8px;">
+      <input class="finput" data-rc="name" data-i="${i}" value="${_rbEsc(c.name)}" placeholder="雙時段" style="width:100px;flex:none;padding:7px 9px;font-size:13px;">
+      ${_rb.blocks.map(b => `<label style="font-size:13px;display:flex;gap:3px;align-items:center;cursor:pointer;"><input type="checkbox" data-rc="blk" data-i="${i}" value="${b.id}" ${c.blocks.includes(b.id) ? 'checked' : ''}>${_rbEsc(b.name || '?')}</label>`).join('')}
+      <span style="margin-left:auto;font-size:12px;color:var(--ink-60);">NT$</span>
+      <input class="finput" type="number" min="0" data-rc="price" data-i="${i}" value="${_rbEsc(c.price)}" style="width:90px;flex:none;padding:7px 9px;font-size:13px;">
+      <button type="button" class="btn btn-sm" style="background:#fff0ee;color:var(--red);border:1px solid #ffcdd2;" onclick="rbSync();_rb.combos.splice(${i},1);rbRender()">✕</button>
+    </div>`).join('') || '<div style="font-size:12px;color:var(--ink-60);margin-bottom:6px;">尚無組合優惠</div>'}
+    <button type="button" class="btn btn-outline btn-sm" onclick="rbSync();_rb.combos.push({name:'',blocks:[],price:0});rbRender()">＋ 新增組合</button>`;
+  rmModeSync();
+}
+function rbSync() {
+  document.querySelectorAll('#rm-block-editor [data-rb]').forEach(el => {
+    const b = _rb.blocks[+el.dataset.i]; if (b) b[el.dataset.rb] = el.dataset.rb === 'price' ? (parseInt(el.value) || 0) : el.value.trim();
   });
-  return any ? JSON.stringify(out) : '';
+  _rb.combos.forEach(c => c.blocks = []);
+  document.querySelectorAll('#rm-block-editor [data-rc]').forEach(el => {
+    const c = _rb.combos[+el.dataset.i]; if (!c) return;
+    if (el.dataset.rc === 'blk') { if (el.checked) c.blocks.push(el.value); }
+    else c[el.dataset.rc] = el.dataset.rc === 'price' ? (parseInt(el.value) || 0) : el.value.trim();
+  });
 }
+function rmModeSync() {
+  const on = document.getElementById('rm-allow-block')?.checked;
+  const ed = document.getElementById('rm-block-editor');
+  if (ed) { ed.style.opacity = on ? '1' : '.45'; ed.style.pointerEvents = on ? '' : 'none'; }
+}
+// 送出前檢查並回傳 JSON；有錯回傳 null
+function collectRoomBlockConfig() {
+  rbSync();
+  if (!document.getElementById('rm-allow-block').checked) return JSON.stringify(_rb.blocks.length ? _rb : { blocks: [], combos: [] });
+  if (!_rb.blocks.length) { alert('已開放「時段」預約，請至少新增一個時段'); return null; }
+  for (const b of _rb.blocks) if (!b.name || !b.start || !b.end) { alert('每個時段都要填名稱、開始、結束時間'); return null; }
+  for (const c of _rb.combos) if (c.blocks.length < 2) { alert('每個組合至少要勾選 2 個時段（不需要的組合請按 ✕ 刪除）'); return null; }
+  return JSON.stringify(_rb);
+}
+// 舊版相容（不再使用）
+function renderRoomBlockPrices() {}
+function collectRoomBlockPrices() { return ''; }
 
 function editRoom(id) {
   const r = allRooms.find(x => x.id === id); if (!r) return;
@@ -3426,7 +3487,9 @@ function editRoom(id) {
   document.getElementById('rm-min-hours').value = r.min_hours !== undefined ? r.min_hours : 1;
   document.getElementById('rm-cleaning-buffer').value = r.cleaning_buffer !== undefined ? r.cleaning_buffer : 0;
   document.getElementById('rm-prevent-fragment').checked = !!r.prevent_fragment;
-  renderRoomBlockPrices(r.block_prices || '');
+  document.getElementById('rm-allow-hourly').checked = r.allow_hourly !== false;
+  document.getElementById('rm-allow-block').checked = !!r.allow_block;
+  loadRoomBlocks(r);
   const _adv = r.advance_minutes || 0;
   document.getElementById('rm-advance-enabled').checked = _adv > 0;
   document.getElementById('rm-advance-wrap').style.display = _adv > 0 ? 'block' : 'none';
@@ -3496,13 +3559,17 @@ async function saveRoom() {
     min_hours: parseFloat(document.getElementById('rm-min-hours').value) || 0,
     cleaning_buffer: parseInt(document.getElementById('rm-cleaning-buffer').value) || 0,
     prevent_fragment: document.getElementById('rm-prevent-fragment').checked,
-    block_prices: collectRoomBlockPrices(),
+    allow_hourly: document.getElementById('rm-allow-hourly').checked,
+    allow_block: document.getElementById('rm-allow-block').checked,
+    block_config: collectRoomBlockConfig(),
     advance_minutes: document.getElementById('rm-advance-enabled').checked
       ? (parseInt(document.getElementById('rm-advance-minutes').value) || 0) : 0,
     sort_order: parseInt(document.getElementById('rm-sort-order').value) || 0,
     photo_url: document.getElementById('rm-photo-url').value,
   };
   if (!payload.name) { alert('請填寫會議室名稱'); return; }
+  if (payload.block_config === null) return;
+  if (!payload.allow_hourly && !payload.allow_block) { alert('「按小時」與「時段」預約至少要開放一種'); return; }
   if (document.getElementById('rm-advance-enabled').checked && !payload.advance_minutes) {
     alert('請填寫最短提前預約時間（分鐘），或關閉此功能。'); return;
   }

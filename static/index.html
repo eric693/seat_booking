@@ -2094,6 +2094,22 @@ body.mod-terms .m-off-terms { display: none !important; }
 body:not(.mod-support) .m-support { display: none !important; }
 body.mod-support .m-off-support { display: none !important; }
 body.logged-in .guest-only { display: none !important; }
+/* ── 時段預約 ── */
+.bk-mode { display:inline-flex; gap:0; border:1px solid var(--border); border-radius:999px; overflow:hidden; margin:18px 0 4px; }
+.bk-mode button { padding:8px 20px; font-size:14px; border:none; background:#fff; cursor:pointer; color:var(--ink-60); }
+.bk-mode button.on { background:var(--ink); color:#fff; }
+.blk-wrap { margin-top:20px; }
+.blk-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(180px,1fr)); gap:10px; margin-top:12px; }
+.blk-btn { display:flex; align-items:center; gap:12px; padding:14px 16px; border:1.5px solid var(--border); border-radius:12px; background:#fff; cursor:pointer; text-align:left; transition:all .15s; font-family:inherit; }
+.blk-btn:hover:not(:disabled) { border-color:var(--ink); }
+.blk-btn .blk-c { width:36px; height:36px; border-radius:50%; border:1px solid #999; display:flex; align-items:center; justify-content:center; font-size:15px; flex-shrink:0; }
+.blk-btn .blk-t { font-size:14px; color:var(--ink); }
+.blk-btn .blk-p { font-size:13px; color:var(--ink-60); margin-top:2px; }
+.blk-btn.on { background:var(--ink); border-color:var(--ink); }
+.blk-btn.on .blk-c { border-color:#fff; color:#fff; } .blk-btn.on .blk-t { color:#fff; } .blk-btn.on .blk-p { color:rgba(255,255,255,.75); }
+.blk-btn:disabled { cursor:not-allowed; background:repeating-linear-gradient(45deg,#f6f4f1,#f6f4f1 6px,#efece7 6px,#efece7 12px); color:#aaa; }
+.blk-combos { margin-top:14px; font-size:13px; color:var(--ink-60); line-height:1.9; }
+.blk-combos s { color:#aaa; margin-right:4px; }
 /* 後台關閉聊天視窗時，所有客服入口一併隱藏 */
 body.chat-off .chat-entry, body.chat-off #ai-chat-btn, body.chat-off #ai-chat-panel { display: none !important; }
 
@@ -2518,6 +2534,22 @@ body:not(.ma-on) .footer-cols { grid-template-columns: repeat(auto-fit, minmax(1
         <button class="cal-nav" onclick="changeMonth(1)">&#8250;</button>
       </div>
       <div class="cal-grid" id="calGrid"></div>
+
+      <!-- 預約方式切換（此空間同時開放按小時與時段時顯示） -->
+      <div class="bk-mode" id="bkModeSwitch" style="display:none;">
+        <button type="button" data-mode="block" onclick="setBookingMode('block')">按時段</button>
+        <button type="button" data-mode="hourly" onclick="setBookingMode('hourly')">按小時</button>
+      </div>
+
+      <!-- 時段選擇（像 here：只能買設定好的時段，可複選） -->
+      <div class="blk-wrap" id="blockPickerWrap" style="display:none;">
+        <div class="time-grid-head">
+          <div class="time-grid-label">選擇時段</div>
+          <div class="time-grid-hint">可複選，再點一次取消；同時選到組合會自動套用優惠價</div>
+        </div>
+        <div class="blk-grid" id="blockPicker"></div>
+        <div class="blk-combos" id="blockCombos"></div>
+      </div>
 
       <div class="time-grid-wrap" id="timeGridWrap" style="display:none;">
         <div class="time-grid-head">
@@ -3817,6 +3849,8 @@ async function loadRooms() {
           data-advance-minutes="${r.advance_minutes || 0}"
           data-cleaning-buffer="${r.cleaning_buffer || 0}"
           data-prevent-fragment="${r.prevent_fragment ? '1' : '0'}"
+          data-allow-hourly="${r.allow_hourly === false ? '0' : '1'}"
+          data-allow-block="${r.allow_block ? '1' : '0'}"
           onclick="selectRoom(this)">
           <div class="selected-check">&#10003;</div>
           ${photoHTML}
@@ -3826,8 +3860,8 @@ async function loadRooms() {
             <div class="room-desc">${htmlEsc(r.description || '')}</div>
             <div class="amenities-list">${amenHTML}</div>
             <div class="room-footer">
-              <div class="room-capacity">容納 <strong>${r.capacity_label || r.capacity + ' 人'}</strong> · ${r.floor || ''}${r.min_hours && r.min_hours > 0 ? ' · 最少 ' + (r.min_hours === Math.floor(r.min_hours) ? r.min_hours : r.min_hours) + ' 小時' : ''}</div>
-              <div class="room-rate">NT$ ${r.hourly_rate.toLocaleString()} <small>/ hr</small></div>
+              <div class="room-capacity">容納 <strong>${r.capacity_label || r.capacity + ' 人'}</strong> · ${r.floor || ''}${r.allow_hourly !== false && r.min_hours && r.min_hours > 0 ? ' · 最少 ' + (r.min_hours === Math.floor(r.min_hours) ? r.min_hours : r.min_hours) + ' 小時' : ''}</div>
+              <div class="room-rate">${r.allow_hourly !== false ? `NT$ ${r.hourly_rate.toLocaleString()} <small>/ hr</small>` : `NT$ ${(r.block_from_price || 0).toLocaleString()} <small>起／時段</small>`}</div>
             </div>
           </div>
         </div>`;
@@ -3892,6 +3926,13 @@ function selectRoom(el) {
   state.advanceMinutes = advanceMinutes;
   state.cleaningBuffer  = parseInt(el.dataset.cleaningBuffer) || 0;
   state.preventFragment = el.dataset.preventFragment === '1';
+  state.allowHourly = el.dataset.allowHourly !== '0';
+  state.allowBlock  = el.dataset.allowBlock === '1';
+  state.mode = state.allowBlock ? 'block' : 'hourly';
+  state.blocks = []; state.blockCfg = null; state.blockQuote = null;
+  document.getElementById('bkModeSwitch').style.display = (state.allowHourly && state.allowBlock) ? 'inline-flex' : 'none';
+  document.getElementById('blockPickerWrap').style.display = 'none';
+  _syncModeButtons();
   state.date     = null;
   state.startTime = null;
   state.endTime   = null;
@@ -3999,6 +4040,9 @@ async function selectDate(ds, el) {
   document.getElementById('sum-date').classList.remove('empty');
   document.getElementById('sum-time').textContent = '請選擇';
   document.getElementById('sum-time').classList.add('empty');
+
+  if (state.mode === 'block') { await loadBlockPicker(); return; }
+  document.getElementById('blockPickerWrap').style.display = 'none';
 
   try {
     const res = await fetch(`${API}/api/rooms/${state.roomId}/availability?date=${ds}`);
@@ -4494,7 +4538,105 @@ function updateSummary() {
   }
 }
 
+// ══ 時段預約（依後台每間空間設定的時段） ══
+function _syncModeButtons() {
+  document.querySelectorAll('#bkModeSwitch button').forEach(b => b.classList.toggle('on', b.dataset.mode === state.mode));
+}
+function setBookingMode(mode) {
+  if (state.mode === mode) return;
+  state.mode = mode; _syncModeButtons();
+  state.blocks = []; state.blockQuote = null;
+  selectedSlots.clear(); state.startTime = null; state.endTime = null; state.segments = [];
+  document.getElementById('timeGridWrap').style.display = 'none';
+  document.getElementById('blockPickerWrap').style.display = 'none';
+  document.getElementById('tsbBar').style.display = 'none';
+  document.getElementById('timeConflictMsg').style.display = 'none';
+  updatePrice();
+  if (state.date) { const d = document.querySelector('.cal-day.selected'); if (d) selectDate(state.date, d); }
+}
+async function loadBlockPicker() {
+  document.getElementById('timeGridWrap').style.display = 'none';
+  const wrap = document.getElementById('blockPickerWrap'), box = document.getElementById('blockPicker');
+  wrap.style.display = 'block';
+  box.innerHTML = '<div style="color:var(--ink-60);">查詢中…</div>';
+  state.blocks = []; state.blockQuote = null; updatePrice();
+  try {
+    const cfg = await (await fetch(`${API}/api/rooms/${state.roomId}/blocks?date=${state.date}`)).json();
+    state.blockCfg = cfg;
+    box.innerHTML = (cfg.blocks || []).map(b => {
+      const cross = b.end <= b.start ? '<small>（隔日）</small>' : '';
+      return `<button type="button" class="blk-btn" data-id="${htmlEsc(b.id)}" ${b.available ? '' : 'disabled'} onclick="toggleBlock('${htmlEsc(b.id)}')">
+        <span class="blk-c">${htmlEsc(b.name)}</span>
+        <span><div class="blk-t">${htmlEsc(b.start)}–${htmlEsc(b.end)}${cross}</div>
+        <div class="blk-p">${b.available ? 'NT$ ' + Number(b.price).toLocaleString() : '已額滿／不開放'}</div></span></button>`;
+    }).join('') || '<div style="color:var(--ink-60);">此空間尚未設定時段</div>';
+    const bm = Object.fromEntries((cfg.blocks || []).map(b => [b.id, b]));
+    document.getElementById('blockCombos').innerHTML = (cfg.combos || []).length ? '優惠方案：' + cfg.combos.map(c => {
+      const orig = c.blocks.reduce((t, id) => t + Number(bm[id]?.price || 0), 0);
+      return `${htmlEsc(c.name)}（${c.blocks.map(id => htmlEsc(bm[id]?.name || '?')).join('＋')}）${orig > c.price ? `<s>$${orig}</s>` : ''}$${c.price}`;
+    }).join('、') : '';
+  } catch { box.innerHTML = '<div style="color:var(--red);">查詢失敗，請稍後再試</div>'; }
+}
+async function toggleBlock(id) {
+  const i = state.blocks.indexOf(id);
+  if (i >= 0) state.blocks.splice(i, 1); else state.blocks.push(id);
+  document.querySelectorAll('#blockPicker .blk-btn').forEach(b => b.classList.toggle('on', state.blocks.includes(b.dataset.id)));
+  const bm = Object.fromEntries(((state.blockCfg || {}).blocks || []).map(b => [b.id, b]));
+  const sel = [...state.blocks].sort((a, b) => (bm[a]?.start || '').localeCompare(bm[b]?.start || ''));
+  const st = document.getElementById('sum-time');
+  st.textContent = sel.length ? sel.map(x => `${bm[x].name} ${bm[x].start}–${bm[x].end}`).join('、') : '請選擇';
+  st.classList.toggle('empty', !sel.length);
+  state.blockQuote = null;
+  if (sel.length) {
+    try { state.blockQuote = await (await fetch(`${API}/api/rooms/${state.roomId}/block-quote?blocks=${encodeURIComponent(sel.join(','))}`)).json(); } catch {}
+  }
+  updatePrice();
+}
+async function submitBlockBooking() {
+  if (!state.blocks.length) { alert('請選擇時段'); return; }
+  if (!validateFormFields()) return;
+  const btn = document.getElementById('bookBtn');
+  const errEl = document.getElementById('booking-error-msg');
+  if (errEl) errEl.style.display = 'none';
+  btn.disabled = true; btn.innerHTML = '<span class="btn-spinner"></span> 預約中...';
+  try {
+    const res = await fetch(API + '/api/book', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        room_id: state.roomId, date: state.date, blocks: state.blocks,
+        name: getFieldVal('name'), phone: getFieldVal('phone'), email: getFieldVal('email'),
+        department: getFieldVal('department'), attendees: parseInt(getFieldVal('attendees')) || 1,
+        purpose: getFieldVal('purpose'), note: getFieldVal('note'),
+        extra_fields: Object.fromEntries(_formFields.filter(f => !f.system).map(f => [f.id, getFieldVal(f.id)])),
+        line_user_id: window._liffUserId || '',
+        coupon_code: _bookingCoupon ? _bookingCoupon.coupon?.code || '' : '',
+      })
+    });
+    let data; try { data = await res.json(); } catch { data = {}; }
+    if (res.ok && data.success) {
+      if (data.payment_url) { btn.innerHTML = '前往付款…'; location.href = data.payment_url; return; }
+      showSuccess(data.booking);
+    } else {
+      const msg = data.error || '預約失敗，請重試';
+      if (errEl) { errEl.textContent = msg; errEl.style.display = 'block'; } else alert(msg);
+      loadBlockPicker();
+    }
+  } catch (e) {
+    alert('預約失敗：' + (e.message || '請稍後再試'));
+  } finally {
+    btn.disabled = false; btn.textContent = '確認預約';
+  }
+}
+
 function updatePrice() {
+  if (state.mode === 'block') {
+    const q = state.blockQuote;
+    state.price = q ? q.price : 0;
+    document.getElementById('sum-dur').textContent = q && q.applied && q.applied.length ? q.applied.join('＋') : '—';
+    document.getElementById('sum-price').textContent = formatMoney(state.price);
+    _setBookingOriginalPrice(state.price);
+    return;
+  }
   if (state.segments && state.segments.length > 0 && state.roomRate) {
     const totalMin = state.segments.reduce((acc, s) => acc + toMin(s.end) - toMin(s.start), 0);
     const dur = totalMin / 60;
@@ -4615,6 +4757,7 @@ async function submitBooking() {
 
   if (!state.roomId) { alert('請選擇會議室'); return; }
   if (!state.date)   { alert('請選擇日期'); return; }
+  if (state.mode === 'block') { return submitBlockBooking(); }
   if (!state.startTime || !state.endTime || selectedSlots.size === 0) {
     alert('請選擇使用時段'); return;
   }

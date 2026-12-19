@@ -5522,6 +5522,8 @@ def admin_update_site_content():
     d = request.get_json() or {}
     if not isinstance(d, dict):
         return jsonify({'error': '資料格式錯誤'}), 400
+    if d.get('reg_show_email') == '0' and d.get('reg_show_phone') == '0':
+        return jsonify({'error': '會員註冊欄位：Email 與手機號碼至少要開啟一個，否則客人無法註冊'}), 400
     if 'block_config' in d:
         _e = _validate_block_config(d['block_config'])
         if _e: return jsonify({'error': _e}), 400
@@ -6525,13 +6527,18 @@ def member_register():
         return jsonify({'error': '密碼至少 6 碼'}), 400
     if not d.get('privacy_agree'):
         return jsonify({'error': '請先閱讀並同意隱私權政策'}), 400
-    if not email:
+    # 依後台「會員註冊欄位顯示設定」決定必填；兩個都關閉時仍需 Email（否則無法登入）
+    _show_email = (SiteContent.get('reg_show_email') or '1') != '0'
+    _show_phone = (SiteContent.get('reg_show_phone') or '1') != '0'
+    if not _show_email and not _show_phone:
+        _show_email = True
+    if _show_email and not email:
         return jsonify({'error': '請填寫 Email'}), 400
-    if not _re.match(r'^[^\s@]+@[^\s@]+\.[^\s@]+$', email):
+    if email and not _re.match(r'^[^\s@]+@[^\s@]+\.[^\s@]+$', email):
         return jsonify({'error': 'Email 格式不正確'}), 400
-    if not phone:
+    if _show_phone and not phone:
         return jsonify({'error': '請填寫手機號碼'}), 400
-    if not _re.match(r'^09\d{8}$', phone):
+    if phone and not _re.match(r'^09\d{8}$', phone):
         return jsonify({'error': '手機號碼格式不正確'}), 400
 
     # 唯一性檢查

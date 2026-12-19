@@ -3744,8 +3744,8 @@ async function loadContent() {
     } catch(e) {}
 
     // 註冊欄位顯示控制
-    const showEmail = c.reg_show_email !== '0';
     const showPhone = c.reg_show_phone !== '0';
+    const showEmail = c.reg_show_email !== '0' || !showPhone;   // 兩個都關時仍顯示 Email，否則無法註冊
     const emailGroup = document.getElementById('reg-email-group');
     const phoneGroup = document.getElementById('reg-phone-group');
     if (emailGroup) emailGroup.style.display = showEmail ? '' : 'none';

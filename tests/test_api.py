@@ -103,6 +103,10 @@ ok('會員', '修改密碼後可登入', M.post(f'{B}/api/members/change-passwor
    requests.post(f'{B}/api/members/login', json={'account': 'qam@x.tw', 'password': 'pw654321'}).ok)
 
 # ── 註冊／隱私權／忘記密碼 ──
+ok('註冊', '防呆：Email 與手機不能同時隱藏', A.post(f'{B}/admin/api/site-content', json={'reg_show_email': '0', 'reg_show_phone': '0'}).status_code == 400)
+A.post(f'{B}/admin/api/site-content', json={'reg_show_email': '1', 'reg_show_phone': '0'})
+ok('註冊', '隱藏手機時，只填 Email 即可註冊', requests.post(f'{B}/api/members/register', json={'name': '只Email', 'email': 'onlyemail@x.tw', 'password': 'pw123456', 'privacy_agree': True}).status_code == 201)
+A.post(f'{B}/admin/api/site-content', json={'reg_show_email': '1', 'reg_show_phone': '1'})
 P = requests.Session()
 ok('註冊', '未勾選隱私權政策被擋', P.post(f'{B}/api/members/register', json={'name': '新客', 'email': 'newc@x.tw', 'phone': '0944000222', 'password': 'pw123456'}).status_code == 400)
 ok('註冊', '註冊', P.post(f'{B}/api/members/register', json={'name': '新客', 'email': 'newc@x.tw', 'phone': '0944000222', 'password': 'pw123456', 'privacy_agree': True}).status_code == 201)

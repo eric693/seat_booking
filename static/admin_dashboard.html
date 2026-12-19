@@ -3772,6 +3772,9 @@ async function saveContent() {
   const cbPhone = document.getElementById('c-reg_show_phone');
   if (cbEmail) payload['reg_show_email'] = cbEmail.checked ? '1' : '0';
   if (cbPhone) payload['reg_show_phone'] = cbPhone.checked ? '1' : '0';
+  if (cbEmail && cbPhone && !cbEmail.checked && !cbPhone.checked) {
+    toast('會員註冊欄位：Email 與手機號碼至少要開啟一個，否則客人無法註冊', 'error'); return;
+  }
   const cbChat = document.getElementById('c-show_chat_widget');
   if (cbChat) payload['show_chat_widget'] = cbChat.checked ? '1' : '0';
   payload['member_modules'] = JSON.stringify(getMemberModules());

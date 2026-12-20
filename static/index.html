@@ -5845,7 +5845,7 @@ async function openMyBookings() {
       list.innerHTML = '<div style="text-align:center;padding:40px;color:var(--ink-60);">尚無預約記錄</div>';
       return;
     }
-    const statusMap = { pending:'待審核', confirmed:'已確認', cancelled:'已取消', completed:'已完成' };
+    const statusMap = { pending:'待審核', confirmed:'已確認', cancelled:'已取消', completed:'已完成', no_show:'未到' };
     list.innerHTML = bookings.map(b => {
       const canCancel = b.status === 'pending' || b.status === 'confirmed';
       return `
@@ -5857,7 +5857,7 @@ async function openMyBookings() {
             <div style="font-size:12px;color:var(--ink-60);margin-top:2px;">${b.booking_number}</div>
           </div>
           <div style="text-align:right;flex-shrink:0;">
-            <div style="font-size:12px;font-weight:600;color:${b.status==='cancelled'?'var(--red)':b.status==='completed'?'var(--ink-60)':b.status==='pending'?'#1d4ed8':'var(--green)'};">
+            <div style="font-size:12px;font-weight:600;color:${b.status==='cancelled'||b.status==='no_show'?'var(--red)':b.status==='completed'?'var(--ink-60)':b.status==='pending'?'#1d4ed8':'var(--green)'};">
               ${statusMap[b.status]||b.status}
             </div>
             <div style="font-size:14px;font-weight:700;color:var(--teal);margin-top:4px;">NT$ ${b.total_price?.toLocaleString()}</div>
@@ -6890,7 +6890,7 @@ async function loadMcConsumption() {
       el.innerHTML = '<div style="text-align:center;padding:30px;color:var(--ink-60);">區間內無消費紀錄</div>';
       return;
     }
-    const statusMap = { pending:'待審核', confirmed:'已確認', cancelled:'已取消', completed:'已完成' };
+    const statusMap = { pending:'待審核', confirmed:'已確認', cancelled:'已取消', completed:'已完成', no_show:'未到' };
     el.innerHTML = records.map(r => `
       <div class="consumption-row">
         <div style="flex:1;">
@@ -6920,7 +6920,7 @@ async function loadMcBookings() {
       el.innerHTML = '<div style="text-align:center;padding:30px;color:var(--ink-60);">尚無預約記錄</div>';
       return;
     }
-    const statusMap = { pending:'待審核', confirmed:'已確認', cancelled:'已取消', completed:'已完成' };
+    const statusMap = { pending:'待審核', confirmed:'已確認', cancelled:'已取消', completed:'已完成', no_show:'未到' };
     el.innerHTML = bookings.map(b => {
       const canCancel = b.status === 'pending' || b.status === 'confirmed';
       return `<div style="border:1px solid var(--border);border-radius:10px;padding:14px 16px;margin-bottom:10px;">

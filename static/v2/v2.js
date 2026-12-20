@@ -366,7 +366,7 @@ async function doVerifyPhone() {
   $('v-code-wrap').hidden = $('v-btn').hidden = true;
 }
 
-const ST = { pending: '待確認', confirmed: '已確認', completed: '已完成', cancelled: '已取消' };
+const ST = { pending: '待確認', confirmed: '已確認', completed: '已完成', cancelled: '已取消', no_show: '未到' };
 async function openMyBookings(highlight) {
   $('me-menu').classList.remove('open');
   if (!S.me) { openAuth('login'); return; }

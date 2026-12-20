@@ -3325,6 +3325,8 @@ def member_cancel_booking(bid):
         return jsonify({'error': '此預約已取消'}), 400
     if b.status == 'completed':
         return jsonify({'error': '已完成的預約無法取消'}), 400
+    if b.status == 'no_show':
+        return jsonify({'error': '此預約已記錄為未到，無法取消'}), 400
     # 2 小時內禁止取消
     try:
         from datetime import datetime as _dt, timezone as _tz, timedelta as _td
@@ -5452,6 +5454,8 @@ def admin_cancel_booking(bid):
         return jsonify({'error': '此預約已經是取消狀態'}), 400
     if b.status == 'completed':
         return jsonify({'error': '已完成的預約無法取消'}), 400
+    if b.status == 'no_show':
+        return jsonify({'error': '此預約已標記未到，請先「取消未到」再操作'}), 400
     b.status = 'cancelled'
     _restore_booking_benefits(b)
     db.session.commit()
@@ -5475,8 +5479,8 @@ def admin_complete_booking(bid):
     b = Booking.query.get_or_404(bid)
     if b.status == 'completed':
         return jsonify({'error': '此預約已經是完成狀態'}), 400
-    if b.status == 'cancelled':
-        return jsonify({'error': '已取消的預約無法標記為完成'}), 400
+    if b.status in ('cancelled', 'no_show'):
+        return jsonify({'error': '已取消或未到的預約無法標記為完成'}), 400
     b.status = 'completed'
     db.session.commit()
     # 點數累積（若確認階段已發放則不重複）
@@ -7630,7 +7634,7 @@ def admin_consumption():
     date_from = request.args.get('date_from', '')
     date_to   = request.args.get('date_to', '')
     status    = request.args.get('status', '')
-    q = Booking.query.filter(Booking.status != 'cancelled')
+    q = Booking.query.filter(Booking.status.notin_(['cancelled', 'no_show']))
     if date_from: q = q.filter(Booking.date >= date_from)
     if date_to:   q = q.filter(Booking.date <= date_to)
     if status:    q = q.filter_by(status=status)

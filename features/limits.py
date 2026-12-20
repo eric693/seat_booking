@@ -15,7 +15,7 @@ from sqlalchemy import or_
 import app as A
 from .common import setting, tw_now
 
-ACTIVE = ('pending', 'confirmed', 'completed')
+ACTIVE = ('pending', 'confirmed', 'completed', 'no_show')   # 未到也算預約次數
 
 
 def _int(key):

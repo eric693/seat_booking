@@ -46,6 +46,7 @@ const ADMIN_HELP = {
       <li><b>時段方案：</b>設定早／午／晚等時段的時間與價格，以及組合優惠價（例：早＋午 $250）。結束時間早於開始代表跨日（18:00–02:00）。</li>
       <li><b>會員專區顯示設定：</b>每個區塊可設「所有人／僅指定會員／隱藏」。</li>
       <li><b>預約提示訊息：</b>可自訂預約失敗時跳出的文字，{start}、{min} 等會自動帶入。</li>
+      <li><b>預約未到自動停用：</b>在預約管理按「未到」，當月未到達設定次數（預設 2 次）會自動停用該會員一段時間（預設 60 天），到期自動恢復。</li>
       <li><b>預約限制（防止亂訂）：</b>設定可預約的日期範圍（例如只能訂隔天），以及每位會員每月、每天、同時可保留的預約數量，防止單一會員把整個月訂完。</li>
       <li><b>預約自動化：</b>可設定新預約自動確認、使用前一天自動提醒（LINE＋Email）與提醒內容。</li>
       <li><b>SEO 與隱私權政策：</b>可關閉「允許搜尋引擎收錄」讓網站不出現在 Google 搜尋結果；設定搜尋／分享顯示的說明與圖片；編輯隱私權政策內容。</li>
@@ -681,6 +682,16 @@ async function setupSettingsCards() {
     fields: [
       { key: 'show_line_promo', label: '預約成功後顯示「在 LINE 收到通知（加入 LINE 官方帳號）」提示', type: 'switch', default: '1', full: true,
         hint: '關閉後，客人預約完成的畫面不會再出現加入 LINE 的綠色提示框。' },
+    ],
+  });
+  settingsCard({
+    page: 'content', title: '預約未到自動停用',
+    intro: '在「預約管理」按「未到」標記沒來的客人。同一位會員<b>當月</b>（依預約日期）未到次數達到設定值時，自動停用預約權限，並以 Email／LINE 通知客人。<br>停用到期自動恢復；也可隨時在「會員管理」手動解除。',
+    before: ':scope > .help-box + *',
+    fields: [
+      { key: 'noshow_auto_suspend', label: '開啟未到自動停用', type: 'switch', default: '1', full: true },
+      { key: 'noshow_limit_per_month', label: '當月第幾次未到就停用', type: 'number', default: '2', min: 1, max: 31 },
+      { key: 'noshow_suspend_days', label: '停用天數', type: 'number', default: '60', min: 0, max: 3650, hint: '60＝約 2 個月；0＝永久停用（需手動解除）' },
     ],
   });
   settingsCard({

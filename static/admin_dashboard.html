@@ -1021,7 +1021,7 @@ input[list]::-webkit-calendar-picker-indicator { display: none !important; }
               <div class="cs-head">主頁 Hero 區塊</div>
               <div class="cs-body">
                 <div class="fgrid">
-                  <div class="cs-field"><label class="cs-label">網站標題（頁籤 & header）</label><input class="finput" type="text" id="c-site_title"></div>
+                  <div class="cs-field"><label class="cs-label">網站標題（瀏覽器／LINE 開啟網站時最上方顯示的名稱）</label><input class="finput" type="text" id="c-site_title"></div>
                   <div class="cs-field"><label class="cs-label">主標題（前台 Hero 大字）</label><input class="finput" type="text" id="c-hero_title" placeholder="企業會議室・即時預約"></div>
                   <div class="cs-field"><label class="cs-label">標語小標籤</label><input class="finput" type="text" id="c-hero_badge"></div>
                   <div class="cs-field" style="grid-column:1/-1;"><label class="cs-label">Hero 副標說明文字</label><textarea class="ftarea" id="c-site_description" rows="2"></textarea></div>
@@ -6824,6 +6824,6 @@ window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); _pwaPr
 window.addEventListener('appinstalled', () => { document.getElementById('pwaInstallBtn').style.display = 'none'; toast('已安裝到桌面'); });
 async function pwaInstall() { if (!_pwaPrompt) return; _pwaPrompt.prompt(); await _pwaPrompt.userChoice; _pwaPrompt = null; document.getElementById('pwaInstallBtn').style.display = 'none'; }
 </script>
-<script src="/static/admin_extras.js?v=20261220q"></script>
+<script src="/static/admin_extras.js?v=20261220L"></script>
 </body>
 </html>

@@ -2502,7 +2502,17 @@ def _is_v2_host():
 def index():
     if _is_v2_host() and v2_enabled():
         return render_v2_index()
-    return send_from_directory('static', 'index.html')
+    # 網站標題（後台「文字內容編輯 → 網站標題」）直接寫進 <title>，LINE／瀏覽器一開啟就顯示正確名稱
+    title = (SiteContent.get('site_title') or '').strip()
+    if not title:
+        return send_from_directory('static', 'index.html')
+    import html as _html
+    with open(os.path.join(app.root_path, 'static', 'index.html'), encoding='utf-8') as f:
+        page = f.read()
+    page = page.replace('<title>會議室預約系統</title>', f'<title>{_html.escape(title)}</title>', 1)
+    resp = app.response_class(page, mimetype='text/html')
+    resp.headers['Cache-Control'] = 'no-cache'
+    return resp
 
 
 # ── 新版前台（時段制，靜態檔在 static/v2/）──

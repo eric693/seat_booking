@@ -46,6 +46,8 @@ const ADMIN_HELP = {
     <p><b>用途：</b>設定前台網站上的文字與功能開關。改完務必按最下方「儲存所有變更」。</p>
     <ul>
       <li><b>會員註冊欄位顯示設定：</b>可關閉 Email 或手機其中一個，但<b>不能兩個都關</b>（否則客人無法註冊，系統會擋下）。建議保留 Email，預約確認信、提醒、忘記密碼都要用到。</li>
+      <li><b>網站標題：</b>「主頁 Hero 區塊 → 網站標題」是瀏覽器分頁、LINE 開啟網站時最上方顯示的名稱（未填時顯示「會議室預約系統」）。</li>
+      <li><b>網站 Logo：</b>上傳正方形 Logo（至少 512×512），用於瀏覽器分頁圖示、手機加入主畫面的圖示與後台左上角，上傳後立即生效。</li>
       <li><b>主頁 Hero、聯絡資訊、預約須知：</b>直接改文字，前台即時更新。預約須知最多 10 條，留空的不顯示。</li>
       <li><b>首頁輪播照片：</b>上傳多張照片，可調整順序、刪除，改完按卡片右上「儲存」。電腦版顯示在首頁上方左側，手機版當作「您尚未登入喔！」區塊的背景，每 5 秒自動切換。建議橫式照片（約 1600×900）；沒有上傳時自動使用各空間的照片。</li>
       <li><b>時段方案：</b>設定早／午／晚等時段的時間與價格，以及組合優惠價（例：早＋午 $250）。結束時間早於開始代表跨日（18:00–02:00）。</li>
@@ -592,6 +594,39 @@ async function settingsCard({ page, title, intro, fields, before }) {
   };
 }
 
+// ── 網站 Logo ──
+async function setupLogoCard() {
+  const host = document.getElementById('page-content');
+  if (!host || host.querySelector('[data-card="網站 Logo"]')) return;
+  const card = document.createElement('div');
+  card.className = 'card'; card.dataset.card = '網站 Logo'; card.style.marginBottom = '20px';
+  card.innerHTML = `<div class="card-head"><div class="card-title">網站 Logo</div></div>
+    <div class="card-body" style="display:flex;gap:18px;align-items:center;flex-wrap:wrap;">
+      <div data-prev style="width:88px;height:88px;border-radius:14px;background:#f4f1ec;border:1px solid var(--border);display:flex;align-items:center;justify-content:center;overflow:hidden;color:var(--ink-60);font-size:12px;">未上傳</div>
+      <div style="flex:1;min-width:240px;">
+        <div style="font-size:13px;color:var(--ink-60);line-height:1.7;margin-bottom:10px;">用於瀏覽器分頁圖示、手機「加入主畫面」的 App 圖示，以及後台左上角。建議使用<b>正方形</b>圖片（至少 512×512），上傳後自動儲存。</div>
+        <label class="btn btn-outline btn-sm" style="cursor:pointer;">上傳 Logo<input type="file" accept="image/*" data-file style="display:none;"></label>
+        <span data-status style="font-size:12px;color:var(--ink-60);margin-left:8px;"></span>
+      </div></div>`;
+  const anchor = host.querySelector(':scope > .help-box + *');
+  if (anchor) host.insertBefore(card, anchor); else host.appendChild(card);
+  const prev = card.querySelector('[data-prev]'), st = card.querySelector('[data-status]');
+  const show = u => { if (u) prev.innerHTML = `<img src="${xmEsc(u)}" style="width:100%;height:100%;object-fit:contain;">`; };
+  try { show((await (await fetch('/admin/api/site-content', { headers: H })).json()).logo_url); } catch {}
+  card.querySelector('[data-file]').onchange = async e => {
+    const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+    st.textContent = '上傳中…';
+    const fd = new FormData(); fd.append('photo', f);
+    try {
+      const r = await fetch('/admin/api/site-logo', { method: 'POST', headers: H, body: fd });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error || '上傳失敗');
+      show(d.logo_url); if (typeof applyLogo === 'function') applyLogo(d.logo_url);
+      st.textContent = '✓ 已更新'; toast('Logo 已更新');
+    } catch (err) { st.textContent = ''; toast(err.message || '上傳失敗', 'error'); }
+  };
+}
+
 // ── 首頁輪播照片 ──
 async function setupHeroSlidesCard() {
   const host = document.getElementById('page-content');
@@ -643,6 +678,7 @@ async function setupHeroSlidesCard() {
 }
 
 async function setupSettingsCards() {
+  setupLogoCard();
   setupHeroSlidesCard();
   let pay = {};
   try { pay = await (await fetch('/admin/api/payment-status')).json(); } catch {}

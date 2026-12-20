@@ -2282,7 +2282,9 @@ body:not(.ma-on) .footer-cols { grid-template-columns: repeat(auto-fit, minmax(1
   display: flex; flex-direction: column; justify-content: flex-end; }
 #hero-left.has-slides > :not(.hslides) { position: relative; z-index: 2; }
 #hero-left.has-slides .hero-desc, #hero-left.has-slides .hero-meta { color: rgba(255,255,255,0.85); text-shadow: 0 1px 3px rgba(0,0,0,0.4); }
-#hero-left.has-slides > div:last-of-type.hero-meta { margin-bottom: 8px; }
+#hero-left.has-slides .hero-meta { border-top: none; padding-top: 0; }
+#hero-left.has-slides .hp-btn-outline { background: rgba(0,0,0,0.35); border-color: rgba(255,255,255,0.7); color: #fff; backdrop-filter: blur(4px); }
+.hp-login-banner .hslides::after { background: linear-gradient(180deg, rgba(0,0,0,0.35) 0%, rgba(0,0,0,0.6) 100%); }
 .hp-login-banner.has-slides > :not(.hslides) { position: relative; z-index: 2; }
 .hp-login-banner.has-slides .hp-login-banner-deco { display: none; }
 .hp-login-banner.has-slides .hp-login-sub { color: rgba(255,255,255,0.9); text-shadow: 0 1px 3px rgba(0,0,0,0.5); }
@@ -3742,7 +3744,7 @@ async function loadContent() {
     sc('txt-step2-title', c.step2_title);
     sc('txt-step3-title', c.step3_title);
 
-    try { applyHeroSlides(c.hero_slides); } catch (e) { console.warn(e); }
+    _heroSlidesCfg = c.hero_slides || ''; _refreshHeroSlides();
     const notices = ['notice_1','notice_2','notice_3','notice_4','notice_5','notice_6','notice_7','notice_8','notice_9','notice_10'].map(k => c[k]).filter(Boolean);
     if (notices.length) {
       const nl = document.getElementById('noticeList');
@@ -3839,6 +3841,12 @@ async function loadRooms() {
   try {
     const res = await fetch(`${API}/api/rooms`);
     const rooms = await res.json();
+    try {
+      const ph = [];
+      rooms.forEach(r => { const a = (r.photos && r.photos.length) ? r.photos : (r.photo_url ? [r.photo_url] : []); const ci = r.cover_index || 0; if (a.length) ph.push(a[ci] || a[0]); a.forEach(u => ph.push(u)); });
+      _heroRoomPhotos = [...new Set(ph)].slice(0, 8);
+      if (_heroSlidesCfg !== null) _refreshHeroSlides();
+    } catch (e) { console.warn(e); }
 
     const grid = document.getElementById('roomsGrid');
     grid.innerHTML = rooms.map(r => {
@@ -5045,8 +5053,17 @@ document.getElementById('successModal').addEventListener('click', function(e) {
 let _aiChatOpen = false;
 let _aiChatHistory = [];
 let _aiRoomsCache = [];
-// ── 首頁輪播照片 ──
-let _hsTimer = null;
+// ── 首頁輪播照片 ──（後台有上傳就用上傳的；沒有則用各空間的照片）
+let _hsTimer = null, _heroSlidesCfg = null, _heroRoomPhotos = [];
+function _refreshHeroSlides() {
+  let cfg = [];
+  try { cfg = JSON.parse(_heroSlidesCfg || '[]') || []; } catch { cfg = []; }
+  const urls = cfg.length ? cfg : _heroRoomPhotos;
+  const key = JSON.stringify(urls);
+  if (key === _refreshHeroSlides._last) return;
+  _refreshHeroSlides._last = key;
+  try { applyHeroSlides(key); } catch (e) { console.warn(e); }
+}
 function applyHeroSlides(raw) {
   let urls = [];
   try { urls = (JSON.parse(raw || '[]') || []).filter(u => typeof u === 'string' && /^(https?:\/\/|\/)/.test(u)); } catch { urls = []; }

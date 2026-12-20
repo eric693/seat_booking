@@ -2270,6 +2270,29 @@ body:not(.ma-on) .footer-cols { grid-template-columns: repeat(auto-fit, minmax(1
   .terms-body { padding: 20px 16px 28px; }
   .tier-tab-btn { padding: 10px 14px; font-size: 12px; }
 }
+/* ── 首頁輪播照片（後台「首頁輪播照片」上傳）── */
+.hslides { position: absolute; inset: 0; z-index: 0; pointer-events: none; }
+.hslides img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity 1.2s ease; }
+.hslides img.on { opacity: 1; }
+.hslides::after { content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(0,0,0,0.15) 0%, rgba(0,0,0,0.55) 100%); }
+.hslides-dots { position: absolute; left: 0; right: 0; bottom: 12px; display: flex; justify-content: center; gap: 6px; z-index: 3; pointer-events: auto; }
+.hslides-dots span { width: 7px; height: 7px; border-radius: 50%; background: rgba(255,255,255,0.45); cursor: pointer; transition: all .3s; }
+.hslides-dots span.on { background: #fff; width: 18px; border-radius: 4px; }
+#hero-left.has-slides { position: relative; border-radius: 16px; overflow: hidden; min-height: 400px; padding: 40px 44px 44px;
+  display: flex; flex-direction: column; justify-content: flex-end; }
+#hero-left.has-slides > :not(.hslides) { position: relative; z-index: 2; }
+#hero-left.has-slides .hero-desc, #hero-left.has-slides .hero-meta { color: rgba(255,255,255,0.85); text-shadow: 0 1px 3px rgba(0,0,0,0.4); }
+#hero-left.has-slides > div:last-of-type.hero-meta { margin-bottom: 8px; }
+.hp-login-banner.has-slides > :not(.hslides) { position: relative; z-index: 2; }
+.hp-login-banner.has-slides .hp-login-banner-deco { display: none; }
+.hp-login-banner.has-slides .hp-login-sub { color: rgba(255,255,255,0.9); text-shadow: 0 1px 3px rgba(0,0,0,0.5); }
+@media (min-width: 701px) {   /* 電腦版照片放在上方 hero，登入區塊維持原樣 */
+  .hp-login-banner .hslides { display: none; }
+  .hp-login-banner.has-slides .hp-login-banner-deco { display: block; }
+}
+@media (max-width: 700px) {
+  .hp-login-banner.has-slides { min-height: 300px; justify-content: flex-end; }
+}
 </style>
 <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.5/dist/JsBarcode.all.min.js"></script>
 </head>
@@ -2389,7 +2412,7 @@ body:not(.ma-on) .footer-cols { grid-template-columns: repeat(auto-fit, minmax(1
 <!-- HERO -->
 <section class="hero">
   <div class="hero-inner">
-    <div>
+    <div id="hero-left">
       <div class="hero-badge" id="hero-badge-wrap">
         <span style="width:5px;height:5px;border-radius:50%;background:rgba(255,255,255,0.5);display:inline-block;"></span>
         <span id="hero-badge">閱讀工作空間</span>
@@ -2422,7 +2445,6 @@ body:not(.ma-on) .footer-cols { grid-template-columns: repeat(auto-fit, minmax(1
           <div class="hvc-step"><div class="hvc-step-num">2</div><div><div class="hvc-step-name">選擇日期與時段</div><div class="hvc-step-sub">即時顯示可預約時段，點選或拖曳即可</div></div></div>
           <div class="hvc-step"><div class="hvc-step-num">3</div><div><div class="hvc-step-name">填寫資料・送出</div><div class="hvc-step-sub">完成後寄送確認通知</div></div></div>
         </div>
-        <button class="hvc-cta" onclick="requireLogin(() => scrollToBooking())">開始預約 →</button>
       </div>
       <div class="hvc-title m-home_features" style="margin-top:4px;">會員專屬功能</div>
       <div class="hvc-feature-row m-home_features">
@@ -2505,9 +2527,6 @@ body:not(.ma-on) .footer-cols { grid-template-columns: repeat(auto-fit, minmax(1
     <div>
       <div class="booking-section-head-title" id="txt-step1-title-hp">空間預約</div>
       <div class="booking-section-head-sub" id="booking-head-sub">選擇合適的空間開始預約，需先登入</div>
-    </div>
-    <div id="hp-login-gate-hint">
-      <button class="hp-btn-primary" onclick="requireLogin(() => scrollToBooking())" style="font-size:13px;padding:10px 22px;">開始預約</button>
     </div>
   </div>
 </div>
@@ -2924,9 +2943,7 @@ body:not(.ma-on) .footer-cols { grid-template-columns: repeat(auto-fit, minmax(1
       <button class="pf-save-btn" onclick="saveProfileData()">儲存</button>
       <button class="pf-cancel-btn" onclick="closeProfilePanel()">取消</button>
 
-      <hr style="border:none;border-top:1px solid var(--border);margin:24px 0 16px;">
-      <button class="pf-delete-btn" onclick="confirmDeleteAccount()">刪除會員帳號</button>
-      <div class="pf-delete-warn">⚠ 帳號刪除後將無法復原，請謹慎操作</div>
+      <!-- 會員不可自行刪除帳號（避免被停用者刪號重新註冊）；如需刪除請洽客服，由後台處理 -->
     </div>
 
     <!-- 密碼修改 Tab -->
@@ -3725,7 +3742,8 @@ async function loadContent() {
     sc('txt-step2-title', c.step2_title);
     sc('txt-step3-title', c.step3_title);
 
-    const notices = ['notice_1','notice_2','notice_3','notice_4','notice_5'].map(k => c[k]).filter(Boolean);
+    try { applyHeroSlides(c.hero_slides); } catch (e) { console.warn(e); }
+    const notices = ['notice_1','notice_2','notice_3','notice_4','notice_5','notice_6','notice_7','notice_8','notice_9','notice_10'].map(k => c[k]).filter(Boolean);
     if (notices.length) {
       const nl = document.getElementById('noticeList');
       nl.innerHTML = '';
@@ -5027,6 +5045,38 @@ document.getElementById('successModal').addEventListener('click', function(e) {
 let _aiChatOpen = false;
 let _aiChatHistory = [];
 let _aiRoomsCache = [];
+// ── 首頁輪播照片 ──
+let _hsTimer = null;
+function applyHeroSlides(raw) {
+  let urls = [];
+  try { urls = (JSON.parse(raw || '[]') || []).filter(u => typeof u === 'string' && /^(https?:\/\/|\/)/.test(u)); } catch { urls = []; }
+  const hosts = [document.getElementById('hero-left'), document.querySelector('.hp-login-banner')].filter(Boolean);
+  hosts.forEach(h => { h.querySelector(':scope > .hslides')?.remove(); h.classList.toggle('has-slides', urls.length > 0); });
+  clearInterval(_hsTimer);
+  if (!urls.length) return;
+  const boxes = hosts.map(h => {
+    const box = document.createElement('div');
+    box.className = 'hslides';
+    urls.forEach((u, i) => { const im = document.createElement('img'); im.src = u; im.alt = ''; im.loading = i ? 'lazy' : 'eager'; if (!i) im.className = 'on'; box.appendChild(im); });
+    if (urls.length > 1) {
+      const dots = document.createElement('div'); dots.className = 'hslides-dots';
+      urls.forEach((_, i) => { const d = document.createElement('span'); if (!i) d.className = 'on'; d.onclick = () => { go(i); restart(); }; dots.appendChild(d); });
+      box.appendChild(dots);
+    }
+    h.prepend(box);
+    return box;
+  });
+  let cur = 0;
+  function go(i) {
+    cur = (i + urls.length) % urls.length;
+    boxes.forEach(b => {
+      b.querySelectorAll('img').forEach((im, k) => im.classList.toggle('on', k === cur));
+      b.querySelectorAll('.hslides-dots span').forEach((d, k) => d.classList.toggle('on', k === cur));
+    });
+  }
+  function restart() { clearInterval(_hsTimer); if (urls.length > 1) _hsTimer = setInterval(() => go(cur + 1), 5000); }
+  restart();
+}
 var _bookMinDays = 0, _bookMaxDays = 0;
 var _showLinePromo = true;      // 後台「LINE 官方帳號 → 預約成功後顯示加入 LINE 提示」
 var _closedDates = new Set();   // 此空間整天被後台封鎖的日期（日曆顯示灰色）

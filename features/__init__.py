@@ -4,13 +4,15 @@ app.py 在建立資料表之前 `import features`。
 """
 import app as A
 
-from . import common, audit, automation, payments, seo_privacy, email_log, limits  # noqa: F401
+from . import common, audit, automation, payments, seo_privacy, email_log, limits, suspend  # noqa: F401
 
 # 提供給 app.py 呼叫的函式
 A.after_booking_created = automation.after_booking_created
 A.render_v2_index = seo_privacy.render_v2_index
 A.v2_enabled = seo_privacy.v2_enabled
 A.check_booking_limits = limits.check
+A.member_block_msg = suspend.block_msg
+A.member_block_until = suspend.until_date
 
 # 舊資料庫補欄位
 with A.app.app_context():
@@ -22,5 +24,5 @@ with A.app.app_context():
         'payment_ref':      "VARCHAR(40) DEFAULT ''",
         'payment_method':   "VARCHAR(40) DEFAULT ''",
     })
-    common.ensure_columns('members', {'privacy_agreed_at': 'TIMESTAMP'})
+    common.ensure_columns('members', {'privacy_agreed_at': 'TIMESTAMP', 'block_until': "VARCHAR(10) DEFAULT ''"})
     common.write_cron_token_file()

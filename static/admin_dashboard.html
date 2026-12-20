@@ -1134,7 +1134,7 @@ input[list]::-webkit-calendar-picker-indicator { display: none !important; }
             </div>
             <!-- 累點設定已移至「掃碼累點」頁籤 -->
             <div class="content-section" style="grid-column:1/-1;">
-              <div class="cs-head">預約須知（最多 5 條）</div>
+              <div class="cs-head">預約須知（最多 10 條，留空不顯示）</div>
               <div class="cs-body">
                 <div class="fgrid">
                   <div class="cs-field"><label class="cs-label">須知 1</label><input class="finput" type="text" id="c-notice_1"></div>
@@ -1142,6 +1142,11 @@ input[list]::-webkit-calendar-picker-indicator { display: none !important; }
                   <div class="cs-field"><label class="cs-label">須知 3</label><input class="finput" type="text" id="c-notice_3"></div>
                   <div class="cs-field"><label class="cs-label">須知 4</label><input class="finput" type="text" id="c-notice_4"></div>
                   <div class="cs-field"><label class="cs-label">須知 5</label><input class="finput" type="text" id="c-notice_5"></div>
+                  <div class="cs-field"><label class="cs-label">須知 6</label><input class="finput" type="text" id="c-notice_6"></div>
+                  <div class="cs-field"><label class="cs-label">須知 7</label><input class="finput" type="text" id="c-notice_7"></div>
+                  <div class="cs-field"><label class="cs-label">須知 8</label><input class="finput" type="text" id="c-notice_8"></div>
+                  <div class="cs-field"><label class="cs-label">須知 9</label><input class="finput" type="text" id="c-notice_9"></div>
+                  <div class="cs-field"><label class="cs-label">須知 10</label><input class="finput" type="text" id="c-notice_10"></div>
                 </div>
               </div>
             </div>
@@ -2113,10 +2118,21 @@ input[list]::-webkit-calendar-picker-indicator { display: none !important; }
     <div class="modal" id="blockMemberModal">
       <div class="modal-box" style="max-width:420px;padding:36px;">
         <h3 style="font-family:'DM Serif Display',serif;font-size:22px;margin-bottom:8px;">停用會員帳號</h3>
-        <p style="font-size:13px;color:var(--ink-60);margin-bottom:20px;">填寫停用原因（系統將自動發送通知信給會員）</p>
+        <p style="font-size:13px;color:var(--ink-60);margin-bottom:20px;">停用期間會員無法登入與預約（網站、LINE），系統會寄通知信給會員</p>
+        <div class="fgroup" style="margin-bottom:14px;">
+          <label style="font-size:13px;font-weight:500;">停用天數</label>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0;">
+            <button type="button" class="btn btn-outline btn-sm" onclick="setBlockDays(7)">7 天</button>
+            <button type="button" class="btn btn-outline btn-sm" onclick="setBlockDays(30)">1 個月</button>
+            <button type="button" class="btn btn-outline btn-sm" onclick="setBlockDays(60)">2 個月</button>
+            <button type="button" class="btn btn-outline btn-sm" onclick="setBlockDays(0)">永久</button>
+          </div>
+          <input class="finput" type="number" id="block-days" min="0" max="3650" value="0" oninput="updateBlockUntil()" style="width:100%;">
+          <div id="block-until-hint" style="font-size:12px;color:var(--ink-60);margin-top:4px;"></div>
+        </div>
         <div class="fgroup" style="margin-bottom:20px;">
-          <label style="font-size:13px;font-weight:500;">停用原因</label>
-          <textarea class="finput" id="block-reason" rows="3" placeholder="例：違反使用條款、異常行為..." style="width:100%;resize:vertical;margin-top:6px;"></textarea>
+          <label style="font-size:13px;font-weight:500;">停用原因（備註，會員看得到）</label>
+          <textarea class="finput" id="block-reason" rows="3" placeholder="例：12/20 預約未到（當月第 2 次）、違反使用條款..." style="width:100%;resize:vertical;margin-top:6px;"></textarea>
         </div>
         <input type="hidden" id="block-member-id">
         <div style="display:flex;gap:10px;">
@@ -3735,7 +3751,7 @@ async function loadContent() {
   try {
     const res = await fetch('/admin/api/site-content', { headers: H });
     const data = await res.json();
-    const keys = ['site_title','hero_title','hero_badge','site_subtitle','site_description','step1_title','step2_title','step3_title','service_hours','contact_phone','contact_email','footer_text','notice_1','notice_2','notice_3','notice_4','notice_5','label_booked','label_cleaning','label_blocked','msg_min_hours_alert','msg_min_hours_warn','msg_min_hours_server','msg_advance_alert','msg_fragment_alert','msg_fragment_warn','msg_fragment_server'];
+    const keys = ['site_title','hero_title','hero_badge','site_subtitle','site_description','step1_title','step2_title','step3_title','service_hours','contact_phone','contact_email','footer_text','notice_1','notice_2','notice_3','notice_4','notice_5','notice_6','notice_7','notice_8','notice_9','notice_10','label_booked','label_cleaning','label_blocked','msg_min_hours_alert','msg_min_hours_warn','msg_min_hours_server','msg_advance_alert','msg_fragment_alert','msg_fragment_warn','msg_fragment_server'];
     keys.forEach(k => { const el = document.getElementById(`c-${k}`); if (el && data[k] !== undefined) el.value = data[k]; });
     // 載入 toggle 開關
     setSwitchState('c-show_chat_widget', data.show_chat_widget !== '0');
@@ -3764,7 +3780,7 @@ async function loadContent() {
 
 async function saveContent() {
   if (!_contentLoaded) { toast('設定尚未載入完成，請稍候再儲存', 'error'); return; }
-  const keys = ['site_title','hero_title','hero_badge','site_subtitle','site_description','step1_title','step2_title','step3_title','service_hours','contact_phone','contact_email','footer_text','notice_1','notice_2','notice_3','notice_4','notice_5','label_booked','label_cleaning','label_blocked','msg_min_hours_alert','msg_min_hours_warn','msg_min_hours_server','msg_advance_alert','msg_fragment_alert','msg_fragment_warn','msg_fragment_server'];
+  const keys = ['site_title','hero_title','hero_badge','site_subtitle','site_description','step1_title','step2_title','step3_title','service_hours','contact_phone','contact_email','footer_text','notice_1','notice_2','notice_3','notice_4','notice_5','notice_6','notice_7','notice_8','notice_9','notice_10','label_booked','label_cleaning','label_blocked','msg_min_hours_alert','msg_min_hours_warn','msg_min_hours_server','msg_advance_alert','msg_fragment_alert','msg_fragment_warn','msg_fragment_server'];
   const payload = {};
   keys.forEach(k => { const el = document.getElementById(`c-${k}`); if (el) payload[k] = el.value.trim(); });
   // 儲存 toggle 開關
@@ -5760,6 +5776,7 @@ async function loadMembers() {
         <td>
           ${m.is_blocked
             ? '<span style="color:var(--red);font-weight:600;font-size:12px;">已停用</span>'
+              + (m.block_until ? '<br><span style="font-size:11px;color:var(--red);">至 ' + m.block_until + '</span>' : '<br><span style="font-size:11px;color:var(--ink-60);">永久</span>')
               + (m.block_reason ? '<br><span style="font-size:11px;color:var(--ink-60);">' + m.block_reason.slice(0,20) + (m.block_reason.length>20?'…':'') + '</span>' : '')
             : '<span style="color:var(--green);font-size:12px;font-weight:600;">正常</span>'}
         </td>
@@ -5834,7 +5851,16 @@ async function saveEditMember() {
 function openBlockModal(id) {
   document.getElementById('block-member-id').value = id;
   document.getElementById('block-reason').value = '';
+  setBlockDays(0);
   document.getElementById('blockMemberModal').classList.add('show');
+}
+function setBlockDays(n) { document.getElementById('block-days').value = n; updateBlockUntil(); }
+function updateBlockUntil() {
+  const n = parseInt(document.getElementById('block-days').value) || 0;
+  const el = document.getElementById('block-until-hint');
+  if (n <= 0) { el.textContent = '0＝永久停用，需手動按「解除停用」'; return; }
+  const t = new Date(Date.now() + 8 * 3600e3); t.setUTCDate(t.getUTCDate() + n - 1);
+  el.textContent = `停用到 ${t.toISOString().slice(0, 10)}（含當天），之後自動恢復`;
 }
 
 // ── VIP 鼎極卡 ──
@@ -5881,13 +5907,14 @@ document.getElementById('vipCardModal')?.addEventListener('click', function(e) {
 async function confirmBlockMember() {
   const id     = document.getElementById('block-member-id').value;
   const reason = document.getElementById('block-reason').value.trim();
+  const days = Math.max(0, parseInt(document.getElementById('block-days').value) || 0);
   const res = await fetch(`/admin/api/members/${id}/block`, {
     method: 'POST',
     headers: { ...H, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ reason })
+    body: JSON.stringify({ reason, days })
   });
   if (res.ok) {
-    toast('已停用該會員', 'success');
+    toast(days ? `已停用 ${days} 天` : '已停用該會員', 'success');
     document.getElementById('blockMemberModal').classList.remove('show');
     loadMembers();
   } else {
@@ -6775,6 +6802,6 @@ window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); _pwaPr
 window.addEventListener('appinstalled', () => { document.getElementById('pwaInstallBtn').style.display = 'none'; toast('已安裝到桌面'); });
 async function pwaInstall() { if (!_pwaPrompt) return; _pwaPrompt.prompt(); await _pwaPrompt.userChoice; _pwaPrompt = null; document.getElementById('pwaInstallBtn').style.display = 'none'; }
 </script>
-<script src="/static/admin_extras.js?v=20261220c"></script>
+<script src="/static/admin_extras.js?v=20261220n"></script>
 </body>
 </html>

@@ -42,7 +42,7 @@ const ADMIN_HELP = {
     <p><b>用途：</b>設定前台網站上的文字與功能開關。改完務必按最下方「儲存所有變更」。</p>
     <ul>
       <li><b>會員註冊欄位顯示設定：</b>可關閉 Email 或手機其中一個，但<b>不能兩個都關</b>（否則客人無法註冊，系統會擋下）。建議保留 Email，預約確認信、提醒、忘記密碼都要用到。</li>
-      <li><b>主頁 Hero、聯絡資訊、預約須知：</b>直接改文字，前台即時更新。</li>
+      <li><b>主頁 Hero、聯絡資訊、預約須知：</b>直接改文字，前台即時更新。預約須知最多 10 條，留空的不顯示。</li>
       <li><b>時段方案：</b>設定早／午／晚等時段的時間與價格，以及組合優惠價（例：早＋午 $250）。結束時間早於開始代表跨日（18:00–02:00）。</li>
       <li><b>會員專區顯示設定：</b>每個區塊可設「所有人／僅指定會員／隱藏」。</li>
       <li><b>預約提示訊息：</b>可自訂預約失敗時跳出的文字，{start}、{min} 等會自動帶入。</li>
@@ -583,7 +583,58 @@ async function settingsCard({ page, title, intro, fields, before }) {
   };
 }
 
+// ── 首頁輪播照片 ──
+async function setupHeroSlidesCard() {
+  const host = document.getElementById('page-content');
+  if (!host || host.querySelector('[data-card="首頁輪播照片"]')) return;
+  const card = document.createElement('div');
+  card.className = 'card'; card.dataset.card = '首頁輪播照片'; card.style.marginBottom = '20px';
+  card.innerHTML = `<div class="card-head"><div class="card-title">首頁輪播照片</div><button class="btn btn-primary btn-sm" data-save>儲存</button></div>
+    <div class="card-body"><div style="font-size:13px;color:var(--ink-60);margin-bottom:14px;line-height:1.7;">
+      電腦版顯示在首頁上方左側（「立即預約空間」那一區），手機版顯示在「您尚未登入喔！」區塊的背景，每 5 秒自動切換。建議使用橫式照片（約 1600×900）。不放照片＝維持原本樣式。</div>
+      <div data-list style="display:flex;flex-wrap:wrap;gap:12px;margin-bottom:14px;"></div>
+      <label class="btn btn-outline btn-sm" style="cursor:pointer;">＋ 上傳照片<input type="file" accept="image/*" multiple data-file style="display:none;"></label>
+      <span data-status style="font-size:12px;color:var(--ink-60);margin-left:8px;"></span></div>`;
+  const anchor = host.querySelector(':scope > .help-box + *');
+  if (anchor) host.insertBefore(card, anchor); else host.appendChild(card);
+  let urls = [];
+  try { urls = JSON.parse((await (await fetch('/admin/api/site-content', { headers: H })).json()).hero_slides || '[]') || []; } catch { urls = []; }
+  const list = card.querySelector('[data-list]');
+  const render = () => {
+    list.innerHTML = urls.length ? urls.map((u, i) => `<div style="position:relative;width:160px;">
+        <img src="${xmEsc(u)}" style="width:160px;height:90px;object-fit:cover;border-radius:8px;border:1px solid var(--border);">
+        <div style="display:flex;gap:4px;margin-top:4px;">
+          <button class="btn btn-outline btn-sm" data-mv="${i},-1" ${i ? '' : 'disabled'}>←</button>
+          <button class="btn btn-outline btn-sm" data-mv="${i},1" ${i < urls.length - 1 ? '' : 'disabled'}>→</button>
+          <button class="btn btn-sm" data-del="${i}" style="background:#fff0ee;color:var(--red);border:1px solid #ffcdd2;margin-left:auto;">刪除</button>
+        </div></div>`).join('') : '<div style="font-size:13px;color:var(--ink-60);">尚未上傳照片</div>';
+    list.querySelectorAll('[data-mv]').forEach(b => b.onclick = () => { const [i, d] = b.dataset.mv.split(',').map(Number); [urls[i], urls[i + d]] = [urls[i + d], urls[i]]; render(); });
+    list.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { urls.splice(+b.dataset.del, 1); render(); });
+  };
+  render();
+  const st = card.querySelector('[data-status]');
+  card.querySelector('[data-file]').onchange = async e => {
+    const files = [...e.target.files]; e.target.value = '';
+    for (let k = 0; k < files.length; k++) {
+      st.textContent = `上傳中 ${k + 1}/${files.length}…`;
+      const fd = new FormData(); fd.append('photo', files[k]);
+      try {
+        const r = await fetch('/admin/api/upload-photo', { method: 'POST', headers: H, body: fd });
+        const d = await r.json();
+        if (r.ok && d.photo_url) urls.push(d.photo_url); else toast(d.error || '上傳失敗', 'error');
+      } catch { toast('上傳失敗', 'error'); }
+    }
+    st.textContent = files.length ? '上傳完成，記得按「儲存」' : '';
+    render();
+  };
+  card.querySelector('[data-save]').onclick = async () => {
+    const err = await xmJSON('/admin/api/site-content', 'POST', { hero_slides: JSON.stringify(urls) });
+    if (err) toast(err, 'error'); else { toast('已儲存'); st.textContent = ''; }
+  };
+}
+
 async function setupSettingsCards() {
+  setupHeroSlidesCard();
   let pay = {};
   try { pay = await (await fetch('/admin/api/payment-status')).json(); } catch {}
   settingsCard({

@@ -88,7 +88,7 @@ function renderSite() {
   bg($('hp-main'), ph[0]); bg($('hp-left'), ph[1] || ph[0]); bg($('hp-right'), ph[2] || ph[1] || ph[0]);
   bg($('feat-photo'), ph[3] || ph[1] || ph[0]);
 
-  const notices = ['notice_1', 'notice_2', 'notice_3', 'notice_4', 'notice_5'].map(k => c[k]).filter(Boolean);
+  const notices = ['notice_1', 'notice_2', 'notice_3', 'notice_4', 'notice_5', 'notice_6', 'notice_7', 'notice_8', 'notice_9', 'notice_10'].map(k => c[k]).filter(Boolean);
   $('notice-list').innerHTML = (notices.length ? notices : ['預約成功後將寄送確認通知', '取消請於使用前 2 小時辦理'])
     .map(n => `<li>${esc(n)}</li>`).join('');
 

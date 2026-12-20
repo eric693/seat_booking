@@ -1695,6 +1695,7 @@ class Member(db.Model):
     is_verified_phone     = db.Column(db.Boolean, default=False)
     is_blocked            = db.Column(db.Boolean, default=False)
     block_reason          = db.Column(db.String(200), default='')
+    block_until           = db.Column(db.String(10), default='')   # 停用到哪天（含）；空白＝永久
     email_verify_token    = db.Column(db.String(100))
     email_token_expires   = db.Column(db.DateTime)
     phone_verify_code     = db.Column(db.String(6))
@@ -1739,6 +1740,7 @@ class Member(db.Model):
             'is_verified_phone': self.is_verified_phone,
             'is_blocked': self.is_blocked,
             'block_reason': self.block_reason or '',
+            'block_until': self.block_until or '',
             'points': self.points or 0,
             'created_at': self.created_at.strftime('%Y-%m-%d %H:%M') if self.created_at else '',
             'last_login': self.last_login.strftime('%Y-%m-%d %H:%M') if self.last_login else '',
@@ -2600,13 +2602,13 @@ def get_site_content():
             'hero_title',
             'step1_title', 'step2_title', 'step3_title',
             'service_hours', 'contact_phone', 'contact_email', 'footer_text',
-            'notice_1', 'notice_2', 'notice_3', 'notice_4', 'notice_5', 'logo_url',
+            'notice_1', 'notice_2', 'notice_3', 'notice_4', 'notice_5', 'notice_6', 'notice_7', 'notice_8', 'notice_9', 'notice_10', 'logo_url',
             'reg_show_email', 'reg_show_phone', 'show_chat_widget', 'member_area_public',
             'points_per_amount', 'barcode_instructions',
             'label_booked', 'label_cleaning', 'label_blocked',
             'msg_min_hours_alert', 'msg_min_hours_warn', 'msg_min_hours_server', 'msg_advance_alert',
             'msg_fragment_alert', 'msg_fragment_warn', 'msg_fragment_server',
-            'booking_min_days_ahead', 'booking_max_days_ahead', 'show_line_promo']
+            'booking_min_days_ahead', 'booking_max_days_ahead', 'show_line_promo', 'hero_slides']
 
     data = {k: SiteContent.get(k) for k in keys}
     # 會員資料欄位顯示 / 標籤設定（後台「會員管理 → 會員資料欄位顯示設定」）
@@ -2953,7 +2955,7 @@ def create_booking():
         return jsonify({'error': '請先登入會員才能完成預約'}), 401
     _booking_member = Member.query.get(session['member_id'])
     if not _booking_member or _booking_member.is_blocked:
-        return jsonify({'error': '您的帳號已被停用，無法預約'}), 403
+        return jsonify({'error': member_block_msg(_booking_member, '您的帳號已被停用，無法預約') if _booking_member else '您的帳號已被停用，無法預約'}), 403
     if _booking_member.is_verified_email is False and _booking_member.email:
         return jsonify({'error': '請先完成 Email 驗證才能預約'}), 403
     try:
@@ -6596,7 +6598,7 @@ def member_line_login():
         created = True
     if m.is_blocked:
         db.session.rollback()
-        return jsonify({'error': f'此帳號已被停用。{("原因：" + m.block_reason) if m.block_reason else ""}'}), 403
+        return jsonify({'error': member_block_msg(m)}), 403
     if not lu:
         db.session.add(LineUser(line_user_id=uid, display_name=name))
     elif not lu.display_name:
@@ -6807,7 +6809,7 @@ def member_login():
 
     # ② 再檢查是否停用
     if m.is_blocked:
-        return jsonify({'error': f'此帳號已被停用。{("原因：" + m.block_reason) if m.block_reason else ""}'}), 403
+        return jsonify({'error': member_block_msg(m)}), 403
 
     # ③ 最後檢查 Email 是否已驗證（NULL 表示舊帳號，視為已驗證）
     if m.is_verified_email is False and m.email:
@@ -6868,6 +6870,8 @@ def member_delete_account():
     m = _member_session_check()
     if not m:
         return jsonify({'error': '請先登入'}), 401
+    # 不開放會員自行刪除帳號（避免被停用者刪號後重新註冊）；需刪除請洽客服由後台處理
+    return jsonify({'error': '如需刪除帳號，請聯繫客服協助處理'}), 403
     d = request.get_json() or {}
     pw = d.get('password', '')
     if m.password_hash and not m.check_password(pw):
@@ -6984,11 +6988,13 @@ def admin_block_member(mid):
     m = Member.query.get_or_404(mid)
     d = request.get_json() or {}
     m.is_blocked   = True
-    m.block_reason = d.get('reason', '')
+    m.block_reason = (d.get('reason') or '')[:200]
+    m.block_until  = member_block_until(d.get('days'))
     db.session.commit()
     if m.email:
         send_email(m.email, '【會員通知】帳號已被停用',
-            f'<p>您好 {m.name}，</p><p>您的帳號已被停用。' +
+            f'<p>您好 {m.name}，</p><p>您的帳號已被停用' +
+            (f'（至 {m.block_until} 止，之後自動恢復）' if m.block_until else '') + '。' +
             (f'原因：{m.block_reason}' if m.block_reason else '') +
             '</p><p>如有疑問請聯繫管理員。</p>')
     return jsonify({'success': True})
@@ -7001,6 +7007,7 @@ def admin_unblock_member(mid):
     m = Member.query.get_or_404(mid)
     m.is_blocked   = False
     m.block_reason = ''
+    m.block_until  = ''
     db.session.commit()
     return jsonify({'success': True})
 

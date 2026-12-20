@@ -2606,7 +2606,7 @@ def get_site_content():
             'label_booked', 'label_cleaning', 'label_blocked',
             'msg_min_hours_alert', 'msg_min_hours_warn', 'msg_min_hours_server', 'msg_advance_alert',
             'msg_fragment_alert', 'msg_fragment_warn', 'msg_fragment_server',
-            'booking_min_days_ahead', 'booking_max_days_ahead']
+            'booking_min_days_ahead', 'booking_max_days_ahead', 'show_line_promo']
 
     data = {k: SiteContent.get(k) for k in keys}
     # 會員資料欄位顯示 / 標籤設定（後台「會員管理 → 會員資料欄位顯示設定」）

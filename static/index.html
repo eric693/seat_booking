@@ -3663,6 +3663,7 @@ async function loadContent() {
     const c = await res.json();
     // 會員專區各區塊顯示設定（先套用，避免後續程式錯誤影響）
     try { _memberModuleModes = JSON.parse(c.member_modules || '{}'); } catch { _memberModuleModes = {}; }
+    _showLinePromo = c.show_line_promo !== '0';
     _bookMinDays = parseInt(c.booking_min_days_ahead) || 0;
     _bookMaxDays = parseInt(c.booking_max_days_ahead) || 0;
     if (typeof renderCal === 'function' && state.roomId) renderCal();
@@ -5003,7 +5004,7 @@ function showSuccess(booking, isMulti) {
   const hint = document.getElementById('line-bind-hint');
   if (hint) {
     const inLine = !!(window._liffUserId);
-    hint.style.display = inLine ? 'none' : 'block';
+    hint.style.display = (inLine || !_showLinePromo) ? 'none' : 'block';   // 後台可關閉「加入 LINE」提示
     if (!inLine && booking.customer_phone) {
       const cmd = document.getElementById('line-bind-cmd');
       if (cmd) cmd.textContent = `綁定 ${booking.customer_phone}`;
@@ -5027,6 +5028,7 @@ let _aiChatOpen = false;
 let _aiChatHistory = [];
 let _aiRoomsCache = [];
 var _bookMinDays = 0, _bookMaxDays = 0;
+var _showLinePromo = true;      // 後台「LINE 官方帳號 → 預約成功後顯示加入 LINE 提示」
 var _closedDates = new Set();   // 此空間整天被後台封鎖的日期（日曆顯示灰色）
 async function loadClosedDates(roomId) {
   try {

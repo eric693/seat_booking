@@ -369,6 +369,8 @@ A.post(f'{B}/admin/api/site-content', json={'search_indexing': '1', 'google_veri
 ok('SEO', '開啟收錄：首頁無 noindex', 'noindex' not in requests.get(f'{B}/').headers.get('X-Robots-Tag', ''))
 ok('SEO', 'Google 驗證檔可讀取', requests.get(f'{B}/google0123abcd.html').text == 'google-site-verification: google0123abcd.html')
 ok('SEO', '後台一律 noindex', 'noindex' in requests.get(f'{B}/admin').headers.get('X-Robots-Tag', ''))
+A.post(f'{B}/admin/api/site-content', json={'show_line_promo': '0'})
+ok('LINE', '前台讀得到「加入 LINE 提示」開關', j(requests.get(f'{B}/api/site-content')).get('show_line_promo') == '0')
 ok('SEO', 'sitemap.xml', '<urlset' in requests.get(f'{B}/sitemap.xml').text)
 
 # ── 刪除（含歷史紀錄）──

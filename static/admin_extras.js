@@ -49,6 +49,7 @@ const ADMIN_HELP = {
       <li><b>預約限制（防止亂訂）：</b>設定可預約的日期範圍（例如只能訂隔天），以及每位會員每月、每天、同時可保留的預約數量，防止單一會員把整個月訂完。</li>
       <li><b>預約自動化：</b>可設定新預約自動確認、使用前一天自動提醒（LINE＋Email）與提醒內容。</li>
       <li><b>SEO 與隱私權政策：</b>可關閉「允許搜尋引擎收錄」讓網站不出現在 Google 搜尋結果；設定搜尋／分享顯示的說明與圖片；編輯隱私權政策內容。</li>
+      <li><b>LINE 官方帳號：</b>可關閉「預約成功後顯示加入 LINE 提示」，不引導客人加 LINE。</li>
       <li><b>AI 客服：</b>開關「AI 自動回覆」（網站與 LINE 共用）。關閉後 AI 不再自行回答，只回覆 Q&A 固定內容，其他訊息回「客服人員將盡快回覆」。</li>
       <li><b>前台功能顯示設定：</b>「顯示前台聊天助理視窗」關閉時，網站上所有客服入口（右下角按鈕、頁尾「線上客服」、會員中心「客服專區」）都會隱藏，客人也無法傳送客服訊息。</li>
     </ul>`,
@@ -620,6 +621,15 @@ async function setupSettingsCards() {
       { key: 'booking_limit_active', label: '每位會員同時最多保留幾筆未使用的預約', type: 'number', default: '0', min: 0, max: 100, hint: '最能防止一個人把整個月訂完；用完或取消後才能再訂' },
       { key: 'booking_limit_per_month', label: '每位會員每月最多預約幾次', type: 'number', default: '0', min: 0, max: 1000, hint: '依預約日期所在月份計算' },
       { key: 'booking_limit_per_day', label: '每位會員同一天最多預約幾次', type: 'number', default: '0', min: 0, max: 100 },
+    ],
+  });
+  settingsCard({
+    page: 'content', title: 'LINE 官方帳號',
+    intro: '控制網站上是否引導客人加入 LINE 官方帳號。',
+    before: ':scope > .help-box + *',
+    fields: [
+      { key: 'show_line_promo', label: '預約成功後顯示「在 LINE 收到通知（加入 LINE 官方帳號）」提示', type: 'switch', default: '1', full: true,
+        hint: '關閉後，客人預約完成的畫面不會再出現加入 LINE 的綠色提示框。' },
     ],
   });
   settingsCard({

@@ -2802,6 +2802,55 @@ def block_segments(cfg, block_ids):
     return segs
 
 
+def _blocked_by_admin(room, date, start, end, blocked=None):
+    """此時間是否被後台「封鎖時段」擋住（含全館封鎖）。"""
+    if blocked is None:
+        blocked = BlockedSlot.query.filter_by(date=date).filter(
+            (BlockedSlot.room_id == room.id) | (BlockedSlot.room_id.is_(None))).all()
+    s, e = _seg_range(start, end)
+    for bl in blocked:
+        bs, be = _seg_range(bl.start_time, bl.end_time)
+        if s < be and bs < e:
+            return True
+    return False
+
+
+def _block_status(room, date, b, blocked=None):
+    """時段狀態：open 可預約／past 已過時間／closed 後台封鎖（不開放）／booked 已被預約（額滿）。"""
+    now_tw = datetime.now(timezone.utc) + timedelta(hours=8)
+    adv = int(room.advance_minutes or 0)
+    start_dt = datetime.strptime(f'{date} {b["start"]}', '%Y-%m-%d %H:%M')
+    if start_dt < (now_tw + timedelta(minutes=adv)).replace(tzinfo=None):
+        return 'past'
+    if _blocked_by_admin(room, date, b['start'], b['end'], blocked):
+        return 'closed'
+    if not check_availability(room.id, date, b['start'], b['end'], ignore_buffer=True):
+        return 'booked'
+    return 'open'
+
+
+def _day_closed(room, date, cfg=None, blocked=None):
+    """整天都被後台封鎖（或不在開放時段）→ 前台日曆顯示灰色、不能點。"""
+    if blocked is None:
+        blocked = BlockedSlot.query.filter_by(date=date).filter(
+            (BlockedSlot.room_id == room.id) | (BlockedSlot.room_id.is_(None))).all()
+    modes = []
+    if room.allow_block:
+        cfg = cfg or room_block_config(room)
+        modes.append(bool(cfg['blocks']) and all(_blocked_by_admin(room, date, b['start'], b['end'], blocked) for b in cfg['blocks']))
+    if room.allow_hourly is not False:
+        if room.time_config and not _get_open_periods(room, date):
+            modes.append(True)
+        else:
+            # 封鎖時段是否涵蓋整個 08:00–22:00
+            cur = 8 * 60
+            for bs, be in sorted(_seg_range(bl.start_time, bl.end_time) for bl in blocked):
+                if bs <= cur:
+                    cur = max(cur, be)
+            modes.append(cur >= 22 * 60)
+    return bool(modes) and all(modes)
+
+
 def _block_open(room, date, b):
     """時段是否可預約：未過期（含提前預約限制）且與既有預約／封鎖不重疊。"""
     s, _ = _seg_range(b['start'], b['end'])
@@ -2825,9 +2874,35 @@ def room_blocks(room_id):
         return jsonify({'error': 'Missing date'}), 400
     room = Room.query.get_or_404(room_id)
     cfg = room_block_config(room)
+    blocked = BlockedSlot.query.filter_by(date=date).filter(
+        (BlockedSlot.room_id == room.id) | (BlockedSlot.room_id.is_(None))).all()
     for b in cfg['blocks']:
-        b['available'] = _block_open(room, date, b)
+        b['status'] = _block_status(room, date, b, blocked)
+        b['available'] = b['status'] == 'open'
     return jsonify(cfg)
+
+
+@app.route('/api/rooms/<int:room_id>/closed-dates')
+def room_closed_dates(room_id):
+    """今天起 N 天內，整天被後台封鎖的日期（前台日曆顯示灰色）。"""
+    room = Room.query.get_or_404(room_id)
+    days = max(1, min(int(request.args.get('days', 120) or 120), 366))
+    today = (datetime.now(timezone.utc) + timedelta(hours=8)).date()
+    end = today + timedelta(days=days)
+    rows = BlockedSlot.query.filter(BlockedSlot.date >= today.strftime('%Y-%m-%d'), BlockedSlot.date <= end.strftime('%Y-%m-%d'),
+                                    (BlockedSlot.room_id == room.id) | (BlockedSlot.room_id.is_(None))).all()
+    by_date = {}
+    for bl in rows:
+        by_date.setdefault(bl.date, []).append(bl)
+    cfg = room_block_config(room) if room.allow_block else None
+    closed = []
+    candidates = set(by_date)
+    if room.time_config:   # 有設定每週開放時段時，逐日檢查
+        candidates |= {(today + timedelta(days=i)).strftime('%Y-%m-%d') for i in range(days + 1)}
+    for d in sorted(candidates):
+        if _day_closed(room, d, cfg, by_date.get(d, [])):
+            closed.append(d)
+    return jsonify({'closed': closed})
 
 
 @app.route('/api/rooms/<int:room_id>/block-quote')

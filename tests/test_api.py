@@ -54,7 +54,10 @@ A = requests.Session()
 ok('登入', '後台登入', A.post(f'{B}/admin/api/login', json={'username': 'admin', 'password': ADMIN_PW}).ok)
 A.post(f'{B}/admin/api/site-content', json={
     'member_modules': json.dumps({k: 'all' for k in ['card', 'coupons', 'points', 'redemption', 'consumption', 'carrier', 'home_features', 'booking_coupon', 'terms', 'support']}),
-    'auto_confirm': '0', 'payment_online_enabled': '0'})
+    'auto_confirm': '0', 'payment_online_enabled': '0',
+    # 測試用：清除正式資料帶來的預約限制（只影響臨時測試資料庫）
+    'booking_min_days_ahead': '0', 'booking_max_days_ahead': '0', 'booking_limit_per_month': '0',
+    'booking_limit_per_day': '0', 'booking_limit_active': '0'})
 
 # ── 空間與照片 ──
 r = A.post(f'{B}/admin/api/rooms', json={'name': 'QA室', 'room_type': '測試', 'capacity': 6, 'hourly_rate': 300, 'amenities': ['WiFi']})
@@ -238,6 +241,15 @@ ok('預約方式', '時段預約成立且金額正確', r.status_code == 201 and
 ok('預約方式', '防呆：兩種都關閉被擋', A.put(f'{B}/admin/api/rooms/{brid}', json={'allow_hourly': False, 'allow_block': False}).status_code == 400)
 A.put(f'{B}/admin/api/rooms/{brid}', json={'allow_hourly': True, 'allow_block': False})
 ok('預約方式', '關閉時段後，時段預約被擋', book(M, room_id=brid, date=tw_date(61), blocks=['a1']).status_code == 400)
+
+# ── 封鎖整天：日曆灰色、時段顯示「不開放」 ──
+DC = tw_date(120)
+A.post(f'{B}/admin/api/blocked-slots', json={'date': DC, 'start_time': '00:00', 'end_time': '23:59', 'reason': 'QA 公休'})
+cd = j(requests.get(f'{B}/api/rooms/{rid}/closed-dates?days=180'))
+ok('封鎖', '整天封鎖的日期出現在不開放清單', DC in cd.get('closed', []), cd)
+ok('封鎖', '未封鎖的日期不在清單', tw_date(121) not in cd.get('closed', []))
+bs = j(requests.get(f'{B}/api/rooms/{rid}/blocks?date={DC}')).get('blocks', [])
+ok('封鎖', '封鎖日時段標示「不開放」（不是額滿）', bs and all(b['status'] == 'closed' for b in bs), [b.get('status') for b in bs])
 
 # ── 預約限制 ──
 L = requests.Session()

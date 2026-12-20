@@ -3934,6 +3934,7 @@ function selectRoom(el) {
   state.advanceMinutes = advanceMinutes;
   state.cleaningBuffer  = parseInt(el.dataset.cleaningBuffer) || 0;
   state.preventFragment = el.dataset.preventFragment === '1';
+  _closedDates = new Set(); loadClosedDates(id);
   state.allowHourly = el.dataset.allowHourly !== '0';
   state.allowBlock  = el.dataset.allowBlock === '1';
   state.mode = state.allowBlock ? 'block' : 'hourly';
@@ -4008,8 +4009,9 @@ function renderCal() {
     const dt = new Date(y, m, d);
     const isToday = dt.toDateString() === today.toDateString();
     const _ahead = Math.round((dt - today) / 864e5);
-    const isPast = dt < today || (_bookMinDays && _ahead < _bookMinDays) || (_bookMaxDays && _ahead > _bookMaxDays);   // 含後台「可預約日期範圍」
     const ds = `${y}-${String(m+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
+    const isPast = dt < today || (_bookMinDays && _ahead < _bookMinDays) || (_bookMaxDays && _ahead > _bookMaxDays)   // 含後台「可預約日期範圍」
+      || _closedDates.has(ds);                                                                                       // 整天被後台封鎖
     const isSel = state.date === ds;
     // 整天被提前限制封鎖：當日最後時段的台灣時間 < 截止時間
     const isAdvBlocked = _advMs > 0 &&
@@ -4577,7 +4579,7 @@ async function loadBlockPicker() {
       return `<button type="button" class="blk-btn" data-id="${htmlEsc(b.id)}" ${b.available ? '' : 'disabled'} onclick="toggleBlock('${htmlEsc(b.id)}')">
         <span class="blk-c">${htmlEsc((b.name || '?').slice(0, 1))}</span>
         <span><div class="blk-t"><b>${htmlEsc(b.name)}</b>　${htmlEsc(b.start)}–${htmlEsc(b.end)}${cross}</div>
-        <div class="blk-p">NT$ ${Number(b.price).toLocaleString()}${b.available ? '' : '<span class="blk-full">已額滿／不開放</span>'}</div></span></button>`;
+        <div class="blk-p">NT$ ${Number(b.price).toLocaleString()}${b.available ? '' : `<span class="blk-full">${({closed: '不開放', booked: '已額滿', past: '已過時間'})[b.status] || '不開放'}</span>`}</div></span></button>`;
     }).join('') || '<div style="color:var(--ink-60);">此空間尚未設定時段</div>';
     const bm = Object.fromEntries((cfg.blocks || []).map(b => [b.id, b]));
     document.getElementById('blockCombos').innerHTML = (cfg.combos || []).length ? '<div class="blk-combo-h">優惠方案</div>' + cfg.combos.map(c => {
@@ -5024,7 +5026,16 @@ document.getElementById('successModal').addEventListener('click', function(e) {
 let _aiChatOpen = false;
 let _aiChatHistory = [];
 let _aiRoomsCache = [];
-var _bookMinDays = 0, _bookMaxDays = 0;   // 後台「預約限制 → 可預約日期範圍」
+var _bookMinDays = 0, _bookMaxDays = 0;
+var _closedDates = new Set();   // 此空間整天被後台封鎖的日期（日曆顯示灰色）
+async function loadClosedDates(roomId) {
+  try {
+    const d = await (await fetch(`${API}/api/rooms/${roomId}/closed-dates?days=180`)).json();
+    if (state.roomId !== roomId) return;
+    _closedDates = new Set(d.closed || []);
+    renderCal();
+  } catch {}
+}   // 後台「預約限制 → 可預約日期範圍」
 let _chatWidgetEnabled = false;   // controlled by admin show_chat_widget setting
 
 function toggleAiChat() {

@@ -167,14 +167,24 @@ function renderReserve() {
   pickDate(first);
 }
 
+S.closed = new Set();
+async function loadClosed(id) {
+  const { ok, data } = await getJSON(`/api/rooms/${id}/closed-dates?days=180`);
+  if (!ok || S.roomId !== id) return;
+  S.closed = new Set(data.closed || []);
+  $('rv-dates').querySelectorAll('.chip').forEach(b => { b.disabled = S.closed.has(b.dataset.d); b.classList.toggle('off', b.disabled); });
+  if (S.date && S.closed.has(S.date)) loadBlocks();
+}
 function pickRoom(id) {
   S.roomId = id;
+  S.closed = new Set(); loadClosed(id);
   $('rv-rooms').querySelectorAll('.chip').forEach(b => b.classList.toggle('on', +b.dataset.id === id));
   const r = S.rooms.find(x => x.id === id);
   $('s-room').textContent = r ? r.name : '—';
   loadBlocks();
 }
 function pickDate(ds) {
+  if (S.closed.has(ds)) { toast('這天不開放預約'); return; }
   S.date = ds;
   $('rv-dates').querySelectorAll('.chip').forEach(b => b.classList.toggle('on', b.dataset.d === ds));
   $('rv-date-input').value = $('rv-dates').querySelector(`.chip[data-d="${ds}"]`) ? '' : ds;
@@ -196,7 +206,7 @@ async function loadBlocks() {
     <button class="blk" data-id="${esc(b.id)}" ${b.available ? '' : 'disabled'}>
       <span class="circ">${esc(b.name)}</span>
       <span><div class="blk-t">${esc(b.start)}–${esc(b.end)}${crossDay(b) ? '<small>（隔日）</small>' : ''}</div>
-      <div class="blk-p">$${esc(b.price)}${b.available ? '' : '．已額滿／不開放'}</div></span>
+      <div class="blk-p">$${esc(b.price)}${b.available ? '' : '．' + (({closed: '不開放', booked: '已額滿', past: '已過時間'})[b.status] || '不開放')}</div></span>
     </button>`).join('') || '<div class="muted">尚未設定時段</div>';
   $('rv-blocks').querySelectorAll('.blk').forEach(b => b.onclick = () => {
     const id = b.dataset.id;

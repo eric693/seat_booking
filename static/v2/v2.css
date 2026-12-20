@@ -148,6 +148,7 @@ a { color: inherit; text-decoration: none; }
 .chip { padding: 8px 16px; border-radius: 999px; border: 1px solid var(--line); background: #fff; font-size: 14px; transition: all .15s; }
 .chip:hover { border-color: var(--ink); }
 .chip.on { background: var(--ink); color: #fff; border-color: var(--ink); }
+.chip.off, .chip:disabled { background: #eee; color: #bbb; border-color: #eee; cursor: not-allowed; text-decoration: line-through; }
 .chip small { opacity: .7; margin-left: 4px; font-size: 12px; }
 .date-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .date-chips .chip { padding: 6px 12px; text-align: center; line-height: 1.3; }

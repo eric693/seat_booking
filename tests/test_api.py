@@ -276,6 +276,51 @@ ok('預約限制', '每月最多 1 次：同月第 2 次被擋', r.status_code =
 ok('預約限制', '後台代客預約不受限制', A.post(f'{B}/admin/api/bookings', json={'room_id': rid, 'date': _m + '-05', 'start_time': '09:00', 'end_time': '10:00', 'name': '限制測試', 'phone': '0966111222'}).status_code in (200, 201))
 A.post(f'{B}/admin/api/site-content', json={'booking_limit_per_month': '0'})
 
+# ── 預約須知 10 條／輪播／Logo／網站標題 ──
+A.post(f'{B}/admin/api/site-content', json={'notice_10': 'QA第十條', 'hero_slides': '["/static/uploads/qa.jpg"]', 'show_nav_logo': '1', 'site_title': 'QA網站標題'})
+_sc = j(requests.get(f'{B}/api/site-content'))
+ok('文字內容', '預約須知第 10 條', _sc.get('notice_10') == 'QA第十條')
+ok('文字內容', '首頁輪播照片設定', _sc.get('hero_slides') == '["/static/uploads/qa.jpg"]')
+ok('文字內容', '選單列 Logo 開關', _sc.get('show_nav_logo') == '1')
+ok('文字內容', '網站標題寫入 <title>', '<title>QA網站標題</title>' in requests.get(f'{B}/').text)
+
+# ── 會員停用天數／不可自行刪除帳號 ──
+A.post(f'{B}/admin/api/members', json={'name': '停用測試', 'email': 'ns@x.tw', 'phone': '0966333444', 'password': 'pw123456'})
+nsid = int(psql("select id from members where email='ns@x.tw'"))
+N = requests.Session()
+ok('會員停用', '會員不可自行刪除帳號', N.post(f'{B}/api/members/login', json={'account': 'ns@x.tw', 'password': 'pw123456'}).ok
+   and N.delete(f'{B}/api/members/me', json={'password': 'pw123456'}).status_code == 403
+   and psql(f"select count(*) from members where id={nsid}") == '1')
+A.post(f'{B}/admin/api/members/{nsid}/block', json={'reason': 'QA停用', 'days': 7})
+_r = requests.post(f'{B}/api/members/login', json={'account': 'ns@x.tw', 'password': 'pw123456'})
+ok('會員停用', '停用 7 天：登入被擋並顯示期限與原因', _r.status_code == 403 and '至 ' in j(_r).get('error', '') and 'QA停用' in j(_r).get('error', ''), _r.text)
+ok('會員停用', '停用到期日', psql(f"select block_until from members where id={nsid}") == tw_date(6))
+A.post(f'{B}/admin/api/members/{nsid}/unblock')
+ok('會員停用', '解除停用後清除期限', psql(f"select is_blocked::text || '|' || coalesce(block_until,'') from members where id={nsid}") in ('false|', 'f|'))
+
+# ── 預約未到自動停用 ──
+N = requests.Session(); N.post(f'{B}/api/members/login', json={'account': 'ns@x.tw', 'password': 'pw123456'})
+A.post(f'{B}/admin/api/site-content', json={'noshow_auto_suspend': '1', 'noshow_limit_per_month': '2', 'noshow_suspend_days': '60'})
+_nm = tw_date(240)[:7]
+def nbook(day):
+    kw = {'start_time': '13:00', 'end_time': '14:00'} if MODE == 'hourly' else {}
+    return book(N, date=f'{_nm}-{day}', name='停用測試', phone='0966333444', email='ns@x.tw', **kw)
+_b1, _b2 = nbook('10'), nbook('11')
+ok('預約未到', '建立兩筆預約', _b1.status_code == 201 and _b2.status_code == 201, (_b1.text[:120], _b2.text[:120]))
+_id1, _id2 = j(_b1).get('booking', {}).get('id'), j(_b2).get('booking', {}).get('id')
+_r = A.post(f'{B}/admin/api/bookings/{_id1}/no_show')
+ok('預約未到', '第 1 次：標記未到、不停用', _r.ok and j(_r).get('count') == 1 and not j(_r).get('suspended'), _r.text)
+ok('預約未到', '未到不能再取消', A.post(f'{B}/admin/api/bookings/{_id1}/cancel').status_code == 400)
+ok('預約未到', '會員不能取消未到的預約', N.post(f'{B}/api/bookings/{_id1}/cancel').status_code == 400)
+_r = A.post(f'{B}/admin/api/bookings/{_id2}/no_show')
+ok('預約未到', '當月第 2 次：自動停用 60 天', _r.ok and j(_r).get('count') == 2 and (j(_r).get('suspended') or {}).get('until') == tw_date(59), _r.text)
+_r = requests.post(f'{B}/api/members/login', json={'account': 'ns@x.tw', 'password': 'pw123456'})
+ok('預約未到', '停用後無法登入，原因寫明未到', _r.status_code == 403 and '未到' in j(_r).get('error', ''), _r.text)
+_r = A.post(f'{B}/admin/api/bookings/{_id2}/undo_no_show')
+ok('預約未到', '取消未到：改回已確認並提示仍停用', _r.ok and j(_r).get('member_blocked') is True and psql(f"select status from bookings where id={_id2}") == 'confirmed', _r.text)
+ok('預約未到', '已確認的預約不能重複取消未到', A.post(f'{B}/admin/api/bookings/{_id2}/undo_no_show').status_code == 400)
+A.post(f'{B}/admin/api/members/{nsid}/unblock')
+
 # ── 優惠券 ──
 r = A.post(f'{B}/admin/api/coupons', json={'code': 'QA100', 'name': 'QA折100', 'discount_type': 'fixed', 'discount_value': 100, 'is_active': True})
 ok('優惠券', '新增', r.ok, r.text); cid = int(psql("select id from coupons where code='QA100'"))

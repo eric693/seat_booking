@@ -1868,6 +1868,9 @@ footer {
   letter-spacing: 0.03em; white-space: nowrap;
 }
 .snav-item:hover { color: rgba(255,255,255,0.9); }
+.snav-logo { display: flex; align-items: center; padding: 6px 16px 6px 0; margin-right: 4px; cursor: pointer; flex-shrink: 0; }
+.snav-logo img { height: 34px; width: auto; max-width: 140px; object-fit: contain; border-radius: 4px; display: block; }
+@media (max-width: 700px) { .snav-logo { padding: 5px 8px 5px 0; margin-right: 0; } .snav-logo img { height: 28px; max-width: 90px; } }
 .snav-item.active { color: var(--gold); border-bottom-color: var(--gold); }
 .snav-auth { display:flex; align-items:center; }
 .snav-login-btn {
@@ -2306,6 +2309,7 @@ body:not(.ma-on) .footer-cols { grid-template-columns: repeat(auto-fit, minmax(1
     <!-- hidden compat elements for JS that reads brand text -->
     <span id="hdr-title" style="display:none;">漫悠悠-線上預約</span>
     <span id="header-logo-wrap" style="display:none;">MR</span>
+    <a class="snav-logo" id="snav-logo" style="display:none;" onclick="window.scrollTo({top:0,behavior:'smooth'})"><img id="snav-logo-img" alt=""></a>
 <a class="snav-item active" onclick="scrollToBooking(event)">空間預約</a>
     <a class="snav-item ma-off-only" onclick="requireLogin(() => openMyBookings())">我的預約</a>
     <a class="snav-item ma-only" onclick="requireLogin(() => openMemberCenter())">會員中心</a>
@@ -3789,6 +3793,14 @@ async function loadContent() {
       if (phoneLabel) phoneLabel.innerHTML = '手機號碼 <span style="color:var(--red);">*</span>';
     }
 
+    try {
+      const navLogo = document.getElementById('snav-logo');
+      if (navLogo) {
+        const on = !!c.logo_url && c.show_nav_logo === '1';
+        if (on) document.getElementById('snav-logo-img').src = c.logo_url;
+        navLogo.style.display = on ? '' : 'none';
+      }
+    } catch (e) { console.warn(e); }
     if (c.logo_url) {
       const wrap = document.getElementById('header-logo-wrap');
       if (wrap) {

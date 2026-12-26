@@ -847,6 +847,78 @@ async function loadEmailLogs() {
   } catch { el.textContent = '載入失敗'; }
 }
 
+// ══════════════════════════════════════════════
+// 10. 即時同步：每 5 秒比對資料版本，目前頁面的資料有變動才重新載入
+// ══════════════════════════════════════════════
+const SYNC_PAGES = {
+  dashboard:   { on: ['bookings', 'rooms', 'blocked'], run: () => { loadStats(); loadFloorStatus(true); loadDashboardBookings(); } },
+  bookings:    { on: ['bookings', 'rooms'], run: () => loadBookings() },
+  rooms:       { on: ['rooms'], run: () => loadRoomsAdmin() },
+  photos:      { on: ['rooms'], run: () => loadPhotos() },
+  blocked:     { on: ['blocked'], run: () => loadBlockedSlots() },
+  lineusers:   { on: ['lineusers'], run: () => loadLineUsers() },
+  members:     { on: ['members', 'bookings', 'points'], run: () => { loadMembers(); loadMemberStats(); } },
+  redemption:  { on: ['redemption'], run: () => { loadAdminRedemptionItems(); loadAdminRedemptionRecords(); } },
+  coupons:     { on: ['coupons'], run: () => loadCoupons() },
+  points:      { on: ['points', 'members'], run: () => loadPointsPage() },
+  consumption: { on: ['bookings'], run: () => loadConsumptionPage() },
+  scan:        { on: ['points'], run: () => loadScanHistory() },
+  chat:        { on: ['chat'], run: () => loadChatSessions() },
+  lineqa:      { on: ['lineqa'], run: () => loadLineQA() },
+  accounts:    { on: ['accounts'], run: () => loadAccounts() },
+  logs:        { on: ['logs'], run: () => { loadLoginLogs(); loadAuditLogs(); loadEmailLogs(); } },
+};
+// 設定頁是大張表單，不自動覆蓋輸入中的內容，只提示有人改過
+const SYNC_FORMS = ['content', 'formfields', 'payment', 'tier', 'linecontent'];
+let _syncSeen = null, _syncPage = '', _syncBusy = false, _syncOwnSave = false;
+
+function syncPaused() {   // 視窗開著、正在拖曳照片時先不更新，關閉後的下一次比對會補上
+  return !!document.querySelector('.modal.show, .xm-overlay') ||
+    ['couponModal', 'cropModal'].some(id => { const e = document.getElementById(id); return e && e.style.display && e.style.display !== 'none'; });
+}
+function syncNotice(show) {
+  let el = document.getElementById('sync-notice');
+  if (!show) { if (el) el.remove(); return; }
+  if (el) return;
+  el = document.createElement('div'); el.id = 'sync-notice';
+  el.style.cssText = 'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:2500;background:#fff8e1;border:1px solid #f0c040;color:#7a5c00;border-radius:10px;padding:10px 16px;font-size:13px;box-shadow:0 6px 20px rgba(0,0,0,.15);display:flex;gap:12px;align-items:center;';
+  el.innerHTML = '<span>設定剛在其他地方更新過。請先重新載入再修改，以免蓋掉對方的內容。</span><button class="btn btn-outline btn-sm">重新載入</button>';
+  el.querySelector('button').onclick = () => { _dirty = false; location.reload(); };
+  document.body.appendChild(el);
+}
+async function syncTick() {
+  if (document.hidden || _syncBusy) return;
+  const page = (document.querySelector('.page.active')?.id || '').replace('page-', '');
+  _syncBusy = true;
+  try {
+    const r = await fetch('/admin/api/sync', { headers: H });
+    if (r.status === 401) { location.href = '/admin'; return; }
+    if (!r.ok) return;
+    const now = await r.json(), seen = _syncSeen;
+    if (page !== _syncPage || !seen) { _syncPage = page; _syncSeen = now; syncNotice(false); return; }   // 剛切換頁面：資料是新的
+    if (SYNC_FORMS.includes(page)) {
+      if (now.settings !== seen.settings && !_syncOwnSave) syncNotice(true);
+      _syncOwnSave = false; _syncSeen = now; return;
+    }
+    const cfg = SYNC_PAGES[page];
+    if (cfg && cfg.on.some(k => now[k] !== seen[k])) {
+      if (syncPaused()) return;   // 保留舊版本，下次再比對
+      cfg.run();
+    }
+    _syncSeen = now;
+  } catch {} finally { _syncBusy = false; }
+}
+function setupSync() {
+  const _f = window.fetch;
+  window.fetch = function (url, opt) {   // 自己儲存設定造成的變動不用提示
+    const p = _f(url, opt);
+    if (opt && opt.method && opt.method !== 'GET' && /site-content|tier-settings|site-logo/.test(String(url))) p.then(r => { if (r.ok) _syncOwnSave = true; }, () => {});
+    return p;
+  };
+  syncTick(); setInterval(syncTick, 5000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) syncTick(); });
+}
+
 function adminExtrasInit() {
   injectHelp();
   setupListTools();
@@ -855,6 +927,7 @@ function adminExtrasInit() {
   setupSettingsCards();
   setupAuditCard();
   setupEmailLogCard();
+  setupSync();
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', adminExtrasInit);
 else adminExtrasInit();

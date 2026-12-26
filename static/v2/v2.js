@@ -69,6 +69,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   renderPricing();
   renderReserve();
   renderMe();
+  syncTick(); setInterval(syncTick, 5000);
 });
 
 // ══ 網站文字 ══
@@ -272,6 +273,52 @@ async function submitBooking() {
   loadBlocks();
   openMyBookings(b.booking_number);
 }
+
+// ══ 即時同步：每 5 秒比對資料版本，有變動才更新，並保留已選的時段與填寫中的內容 ══
+let _syncSeen = null, _syncBusy = false;
+async function syncBlocks() {
+  if ($('rv-submit').disabled) return false;   // 送出中：下次再更新
+  const keep = [...S.blocks];
+  if (S.roomId) await loadClosed(S.roomId);
+  await loadBlocks();
+  let lost = false;
+  keep.forEach(id => {
+    const b = [...$('rv-blocks').querySelectorAll('.blk')].find(x => x.dataset.id === id);
+    if (b && !b.disabled) { if (!S.blocks.has(id)) b.click(); } else lost = true;
+  });
+  if (lost) showErr('rv-err', '您選的時段剛被預約或關閉，請重新選擇');
+  return true;
+}
+async function syncSite() {
+  const [site, rooms, cfg] = await Promise.all([getJSON('/api/site-content'), getJSON('/api/rooms'), getJSON('/api/block-config')]);
+  if (!site.ok || !rooms.ok || !cfg.ok) return;
+  S.site = site.data; S.cfg = cfg.data;
+  S.rooms = rooms.data.filter(r => r.allow_block !== false);
+  renderSite(); renderSpaces(); renderFeatures(); renderPricing();
+  const room = S.roomId, date = S.date, blocks = [...S.blocks];
+  renderReserve();   // 重畫空間與日期選項後，還原原本的選擇
+  if (date && date >= $('rv-date-input').min) pickDate(date);
+  if (S.rooms.some(r => r.id === room)) { S.blocks = new Set(blocks); $('rv-rooms').querySelectorAll('.chip').forEach(b => b.classList.toggle('on', +b.dataset.id === room)); S.roomId = room; $('s-room').textContent = S.rooms.find(r => r.id === room).name; }
+  else { S.roomId = null; $('s-room').textContent = '—'; $('rv-blocks').innerHTML = '<div class="muted">請先選擇空間</div>'; }
+  if (S.rooms.length === 1 && !S.roomId) pickRoom(S.rooms[0].id);
+}
+async function syncTick() {
+  if (document.hidden || _syncBusy) return;
+  _syncBusy = true;
+  try {
+    const { ok, data: now } = await getJSON('/api/sync');
+    if (!ok) return;
+    const old = _syncSeen; _syncSeen = { ...now };
+    if (!old) return;
+    if (now.slots !== old.slots) {
+      if ($('rv-submit').disabled) { _syncSeen = old; return; }
+      if (now.settings !== old.settings || now.rooms !== old.rooms) await syncSite();
+      await syncBlocks();
+    }
+    if (now.me && old.me && now.me !== old.me && $('mybk').classList.contains('open')) openMyBookings();
+  } catch (e) { console.warn('sync', e); } finally { _syncBusy = false; }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) syncTick(); });
 
 // ══ 會員 ══
 function renderMe() {

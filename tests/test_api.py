@@ -88,6 +88,8 @@ _new = {k: ('7' if str(ts[k]).replace('.', '').isdigit() else f'QA-{k}') for k i
 r = A.post(TS, json=_new); _back = j(A.get(TS))
 ok('等級', '每個欄位都真的存得進去', r.ok and all(_back[k] == v for k, v in _new.items()), [k for k in _new if _back.get(k) != _new[k]])
 ok('等級', '防呆：黑卡門檻要大於綠卡、數值不可為文字', A.post(TS, json={'black_threshold': '50'}).status_code == 400 and A.post(TS, json={'pts_rate_green': 'abc'}).status_code == 400)
+_front = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'static/index.html'), encoding='utf-8').read()
+ok('等級', '條款不再承諾結帳沒有的等級預約折扣', not re.search('空間預約享|空間預約專屬折扣|booking_discount', _front + _dash) and not [k for k in ts if 'booking_discount' in k])
 def tstat(): return j(A.get(f'{B}/admin/api/membership/stats'))
 def scan(mid, amt): return j(A.post(f'{B}/admin/api/scan/earn-points', json={'member_id': mid, 'amount': amt}))
 A.post(TS, json={**_orig, 'pts_rate_green': '3'}); A.post(f'{B}/admin/api/site-content', json={'points_per_amount': '10'})
@@ -520,6 +522,32 @@ au = j(A.get(f'{B}/admin/api/audit-logs?q=優惠券'))
 ok('操作紀錄', '後台新增優惠券有記錄', au.get('total', 0) >= 1, au)
 au2 = j(A.get(f'{B}/admin/api/audit-logs?user=admin&q=會員'))
 ok('操作紀錄', '密碼內容已遮蔽', all('pw123456' not in l['detail'] for l in au2.get('logs', [])))
+
+# ── 即時同步 ──
+def _sync(c=A, u='/admin/api/sync'):
+    time.sleep(1.2)   # 超過伺服器 1 秒共用快取
+    return j(c.get(f'{B}{u}'))
+def _chg(a, b): return {k for k in b if a.get(k) != b[k]}
+ok('即時同步', '未登入不能查後台版本', requests.get(f'{B}/admin/api/sync').status_code == 401)
+_a, _p = _sync(), _sync(requests, '/api/sync')
+ok('即時同步', '只回傳短雜湊，不含資料內容', all(re.fullmatch('[0-9a-f]{16}', v) for v in [*_a.values(), *_p.values()]) and set(_p) == {'slots', 'rooms', 'settings'}, _p)
+ok('即時同步', '沒有變動時版本不變', _sync(requests, '/api/sync') == _p and all(_a[k] == v for k, v in _sync().items()))
+psql("insert into bookings(booking_number,room_id,customer_name,customer_phone,date,start_time,end_time,status,total_price,created_at) "
+     f"values('SYNCQA',{rid},'同步測試','0900111222','2031-01-06','10:00','11:00','pending',0,now())")
+_a2, _p2 = _sync(), _sync(requests, '/api/sync')
+ok('即時同步', '新增預約：後台與前台時段都偵測得到', _chg(_a, _a2) == {'bookings'} and _chg(_p, _p2) == {'slots'}, (_chg(_a, _a2), _chg(_p, _p2)))
+psql("update bookings set status='confirmed' where booking_number='SYNCQA'")
+_a3 = _sync()
+ok('即時同步', '只改狀態也偵測得到', _chg(_a2, _a3) == {'bookings'}, _chg(_a2, _a3))
+psql("delete from bookings where booking_number='SYNCQA'")
+_a4 = _sync()
+ok('即時同步', '刪除預約也偵測得到', _a4['bookings'] == _a['bookings'])
+A.post(f'{B}/admin/api/site-content', json={'hero_title': '同步測試標題'})
+_p3 = _sync(requests, '/api/sync')
+ok('即時同步', '改網站文字：前台偵測得到', 'settings' in _chg(_p, _p3), _chg(_p, _p3))
+
+_t = time.time(); [requests.get(f'{B}/api/sync') for _ in range(20)]; _ms = (time.time() - _t) * 50
+ok('即時同步', '同步查詢耗時平均低於 50 毫秒', _ms < 50, f'{_ms:.1f} ms')
 
 # ── SEO ──
 if V2_HOST:

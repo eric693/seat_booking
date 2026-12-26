@@ -7810,8 +7810,6 @@ _TIER_NUMBERS = {
     'tier_bday_green_min':         '1000',
     'tier_bday_black_amount':      '150',
     'tier_bday_black_min':         '1500',
-    'tier_green_booking_discount': '95',
-    'tier_black_booking_discount': '90',
     'tier_green_validity_years':   '2',
     'tier_black_validity_years':   '2',
     'tier_white_inactive_years':   '5',
@@ -7834,7 +7832,7 @@ _TIER_DEFAULTS = {
     # 條款頁的標題與說明文字：預設留空，由前台顯示內建文字
     **{f'tier_{k}': '' for k in (
         'tbl_sec_join_gift', 'tbl_sec_bday_gift', 'tbl_sec_channel', 'tbl_sec_pts',
-        'tbl_row_upgrade', 'tbl_row_bday_lottery', 'tbl_row_space_disc', 'tbl_row_pts_rate', 'tbl_row_vip_svc',
+        'tbl_row_upgrade', 'tbl_row_bday_lottery', 'tbl_row_pts_rate', 'tbl_row_vip_svc',
         'sec_white_overview', 'sec_white_channel', 'sec_upgrade_qual', 'sec_channel', 'sec_bday', 'sec_pts',
         'desc_white_register', 'desc_bday_lottery', 'desc_vip_service', 'hint_white', 'hint_green', 'hint_black')},
 }

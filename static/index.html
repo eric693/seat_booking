@@ -4076,6 +4076,7 @@ async function selectDate(ds, el) {
   state.date = ds;
   state.startTime = null;
   state.endTime = null;
+  state.segments = [];
   selStart = -1; selEnd = -1;
   blockedSlots  = new Set();
   cleaningSlots = new Set();
@@ -6061,10 +6062,6 @@ function _renderTierTerms(s) {
   const mov = s.movie_ticket_price || '250';
   const movLim = s.movie_ticket_limit || '4';
   const sd = s.store_discount || '85';
-  const gDisc = s.green_booking_discount || '95';
-  const bDisc = s.black_booking_discount || '90';
-  const gDiscLabel = Math.floor(gDisc / 10) === gDisc / 10 ? `${gDisc/10}折` : `${gDisc}折`;
-  const bDiscLabel = Math.floor(bDisc / 10) === bDisc / 10 ? `${bDisc/10}折` : `${bDisc}折`;
   const joinAmt = s.join_coupon_amount || '50';
   const joinMin = s.join_coupon_min || '500';
   const bwA = s.bday_white_amount || '50'; const bwM = s.bday_white_min || '499';
@@ -6082,7 +6079,6 @@ function _renderTierTerms(s) {
   const tblSecPts       = s.tbl_sec_pts        || '點數回饋';
   const tblRowUpgrade   = s.tbl_row_upgrade    || '升等門檻（累計消費）';
   const tblRowBdayLottery = s.tbl_row_bday_lottery || '生日當月升等抽獎';
-  const tblRowSpaceDisc = s.tbl_row_space_disc || '空間預約專屬折扣';
   const tblRowPtsRate   = s.tbl_row_pts_rate   || '消費點數回饋率';
   const tblRowVipSvc    = s.tbl_row_vip_svc    || '專屬客服';
   const secWhiteOverview = s.sec_white_overview || '【免費申辦，立享優惠】';
@@ -6126,7 +6122,6 @@ function _renderTierTerms(s) {
           <tr><td>門市${sd}折優惠券（2張）</td><td>${_dash()}</td><td>${_check()}</td><td>${_check()}</td></tr>
           <tr class="tier-group-row"><td colspan="4">${tblSecChannel}</td></tr>
           <tr><td>週一/三/五 滿$${wMin}享折起優惠</td><td>${_check()}</td><td>${_check()}</td><td>${_check()}</td></tr>
-          <tr><td>${tblRowSpaceDisc}</td><td>${_dash()}</td><td class="tier-val">${gDiscLabel}</td><td class="tier-val">${bDiscLabel}</td></tr>
           <tr class="tier-group-row"><td colspan="4">${tblSecPts}</td></tr>
           <tr><td>${tblRowPtsRate}</td><td class="tier-val">每$10得${prW}點</td><td class="tier-val">每$10得${prG}點</td><td class="tier-val">每$10得${prB}點</td></tr>
           <tr><td>${tblRowVipSvc}</td><td>${_dash()}</td><td>${_dash()}</td><td>${_check()}</td></tr>
@@ -6168,7 +6163,6 @@ function _renderTierTerms(s) {
       </ul></div>
       <div class="tier-benefit-group"><div class="tier-bg-title">${secChannel}</div><ul class="tier-blist">
         <li class="tier-bitem">${_dot('green')}<span>每週一/三/五單筆消費滿 NT$${wMin}（含）以上享折起優惠。</span></li>
-        <li class="tier-bitem">${_dot('green')}<span>空間預約享 <strong>${gDiscLabel}</strong> 專屬折扣。</span></li>
       </ul></div>
       <div class="tier-benefit-group"><div class="tier-bg-title">${secBday}</div><ul class="tier-blist">
         <li class="tier-bitem">${_dot('green')}<span>生日當月享 <strong>$${bgA} 線上優惠券</strong>（滿$${bgM}可抵用）。</span></li>
@@ -6187,7 +6181,6 @@ function _renderTierTerms(s) {
       </ul></div>
       <div class="tier-benefit-group"><div class="tier-bg-title">${secChannel}</div><ul class="tier-blist">
         <li class="tier-bitem">${_dot('black')}<span>每週一/三/五單筆消費滿 NT$${wMin}（含）以上享折起優惠。</span></li>
-        <li class="tier-bitem">${_dot('black')}<span>空間預約享 <strong>${bDiscLabel}</strong> 頂級專屬折扣。</span></li>
         <li class="tier-bitem">${_dot('black')}<span>${descVipService}</span></li>
       </ul></div>
       <div class="tier-benefit-group"><div class="tier-bg-title">${secBday}</div><ul class="tier-blist">
@@ -7164,6 +7157,68 @@ window.addEventListener('pageshow', function(e) {
 </nav>
 
 <script>
+// ── 即時同步：每 5 秒比對資料版本，有變動才更新，並保留客人已選的時段與填寫中的內容 ──
+(() => {
+  let seen = null, busy = false;
+  const isOpen = (id, cls) => document.getElementById(id)?.classList.contains(cls);
+  const notice = msg => {
+    const box = document.getElementById('timeConflictMsg');
+    document.getElementById('conflictText').textContent = msg;
+    box.style.background = '#fff3f3'; box.style.borderColor = '#ffcdd2'; box.style.color = 'var(--red)'; box.style.display = 'block';
+  };
+  const TAKEN = '您選的時段剛被預約或關閉，請重新選擇。';
+  async function refreshSlots() {
+    if (!state.roomId) return true;
+    if (document.getElementById('bookBtn')?.querySelector('.btn-spinner') || isDragging) return false;   // 送出中、拖曳中：下次再更新
+    loadClosedDates(state.roomId);
+    const day = document.querySelector('.cal-day.selected');
+    if (!state.date || !day) return true;
+    if (state.mode === 'block') {
+      const keep = [...state.blocks];
+      await loadBlockPicker();
+      const free = new Set((state.blockCfg?.blocks || []).filter(b => b.available).map(b => b.id));
+      for (const id of keep) if (free.has(id)) await toggleBlock(id);
+      if (keep.some(id => !free.has(id))) alert(TAKEN);
+    } else {
+      const keep = [...selectedSlots];
+      await selectDate(state.date, day);
+      if (!keep.length) return true;
+      if (keep.some(i => blockedSlots.has(i))) { commitSelection(); notice(TAKEN); }
+      else { keep.forEach(i => selectedSlots.add(i)); renderSelected(); commitSelection(); }
+    }
+    return true;
+  }
+  function refreshMine() {
+    if (isOpen('myBookingsModal', 'active')) openMyBookings();
+    if (!isOpen('mcOverlay', 'open')) return;
+    _loadMcStats();
+    if (isOpen('mc-panel-mybookings', 'open')) loadMcBookings();
+    if (isOpen('mc-panel-coupons', 'open')) loadMcCoupons();
+    if (isOpen('mc-panel-points', 'open')) loadMcPoints();
+    if (isOpen('mc-panel-consumption', 'open')) loadMcConsumption();
+  }
+  async function tick() {
+    if (document.hidden || busy) return;
+    busy = true;
+    try {
+      const r = await fetch(`${API}/api/sync`, { credentials: 'include' });
+      if (!r.ok) return;
+      const now = await r.json(), old = seen;
+      if (!old) { seen = now; return; }
+      seen = { ...now };
+      if (now.slots !== old.slots && !(await refreshSlots())) seen.slots = old.slots;
+      if (now.me !== old.me && now.me) refreshMine();
+      // 網站文字、空間介紹：正在預約、聊天或輸入時先不動，等結束後再更新
+      const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '');
+      if (now.settings !== old.settings || now.rooms !== old.rooms) {
+        if (state.roomId || typing || _aiChatOpen) { seen.settings = old.settings; seen.rooms = old.rooms; }
+        else { if (now.settings !== old.settings) await loadContent(); await loadRooms(); }
+      }
+    } catch (e) { console.warn('sync', e); } finally { busy = false; }
+  }
+  tick(); setInterval(tick, 5000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
+})();
 if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
 </script>
 </body>

@@ -40,6 +40,7 @@ def _room_update():
 
 RULES = {
     ('GET', '/admin/api/me'): ANY,
+    ('GET', '/admin/api/sync'): ANY,                    # 只有資料版本雜湊，不含內容
     ('GET', '/admin/api/storage-status'): ANY,
     ('GET', _R): ANY,                                   # 空間清單：各頁篩選選單共用，前台也公開
     ('GET', '/admin/api/scan/config'): ANY,             # 累點比率：前台也公開

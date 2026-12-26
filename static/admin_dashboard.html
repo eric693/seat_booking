@@ -781,6 +781,7 @@ input[list]::-webkit-calendar-picker-indicator { display: none !important; }
   .floor-legend-tip{flex-basis:100%;}
   .toast{left:14px;right:14px;bottom:calc(14px + env(safe-area-inset-bottom));}
 }
+    body.no-member-create [data-xm] { display:none !important; }
 </style>
 </head>
 <body>
@@ -4804,6 +4805,18 @@ const ALL_PAGES = [
   {id:'logs',        label:'登入紀錄'},
 ];
 
+// 「會員管理」頁內的細項權限；只勾「會員管理」＝只能看列表
+const MEMBER_PERMS = [
+  {id:'members.contact',  label:'查看完整 Email／手機'},
+  {id:'members.bookings', label:'預約記錄'},
+  {id:'members.create',   label:'新增會員'},
+  {id:'members.edit',     label:'編輯'},
+  {id:'members.area',     label:'開放會員專區'},
+  {id:'members.vip',      label:'鼎極卡'},
+  {id:'members.block',    label:'停用／解除停用'},
+  {id:'members.delete',   label:'刪除'},
+];
+
 function roleLabel(r) { return {superadmin:'超級管理員',admin:'管理員',manager:'店長/經理',staff:'門市人員'}[r] || r; }
 function roleBadgeClass(r) { return {superadmin:'badge-superadmin',admin:'badge-admin',manager:'badge-manager',staff:'badge-staff'}[r] || 'badge-gray'; }
 
@@ -4851,6 +4864,7 @@ function onRoleChange() {
   const role = document.getElementById('acc-role').value;
   const isSuperadmin = role === 'superadmin';
   document.getElementById('accPermGrid').querySelectorAll('input[type=checkbox]').forEach(cb => { cb.disabled = isSuperadmin; if (isSuperadmin) cb.checked = true; });
+  syncMemberPerms();
 }
 
 function openAddAccount() {
@@ -4897,8 +4911,27 @@ function renderPermGrid(selected) {
   const role = document.getElementById('acc-role').value, isSuperadmin = role === 'superadmin';
   document.getElementById('accPermGrid').innerHTML = ALL_PAGES.map(p =>
     `<label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:13px;padding:4px;">
-      <input type="checkbox" value="${p.id}" ${selected.includes(p.id)||isSuperadmin?'checked':''} ${isSuperadmin?'disabled':''}> ${p.label}
-    </label>`).join('');
+      <input type="checkbox" value="${p.id}" ${selected.includes(p.id)||isSuperadmin?'checked':''} ${isSuperadmin?'disabled':''} ${p.id==='members'?'onchange="syncMemberPerms()"':''}> ${p.label}
+    </label>`).join('') +
+    `<div id="memberPermBox" style="grid-column:1/-1;border-top:1px solid var(--border);padding-top:10px;">
+      <div style="font-size:13px;font-weight:600;">會員管理：可執行的操作</div>
+      <div style="font-size:12px;color:var(--ink-60);margin:2px 0 6px;">都不勾＝只能看會員列表，Email 與手機會部分遮蔽</div>
+      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;">${MEMBER_PERMS.map(p =>
+        `<label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:13px;padding:4px;">
+          <input type="checkbox" value="${p.id}" ${selected.includes(p.id)||isSuperadmin?'checked':''} onchange="syncMemberPerms()"> ${p.label}
+        </label>`).join('')}</div>
+    </div>`;
+  syncMemberPerms();
+}
+
+// 沒勾「會員管理」時細項不可勾；勾「編輯」必定要看得到完整聯絡資料
+function syncMemberPerms() {
+  const isSuperadmin = document.getElementById('acc-role').value === 'superadmin';
+  const box = v => document.querySelector(`#accPermGrid input[value="${v}"]`);
+  const on = box('members').checked;
+  MEMBER_PERMS.forEach(p => { const cb = box(p.id); if (!on) cb.checked = false; cb.disabled = isSuperadmin || !on; });
+  if (on && box('members.edit').checked) { box('members.contact').checked = true; box('members.contact').disabled = true; }
+  document.getElementById('memberPermBox').style.opacity = on ? '' : '.5';
 }
 
 function getSelectedPerms() { return [...document.querySelectorAll('#accPermGrid input:checked')].map(el => el.value); }
@@ -5806,14 +5839,14 @@ async function loadMembers() {
         <td style="font-size:12px;color:var(--ink-60);white-space:nowrap;">${m.last_login || '—'}</td>
         <td>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
-            <button class="btn btn-outline btn-sm" onclick="openMemberBookings(${m.id},'${(m.name||'').replace(/'/g,"\\'")}')" style="white-space:nowrap;">預約記錄</button>
-            <button class="btn btn-outline btn-sm" onclick="openEditMemberModal(${m.id},'${(m.name||'').replace(/'/g,"\\'")}','${m.email||''}','${m.phone||''}')" style="border-color:var(--teal);color:var(--teal);white-space:nowrap;">編輯</button>
-            <button class="btn btn-outline btn-sm" onclick="toggleMemberArea(${m.id}, ${m.show_member_area ? 'false' : 'true'})" style="white-space:nowrap;${m.show_member_area ? 'border-color:var(--teal);color:var(--teal);' : ''}" title="開啟後，此會員可看到設定為「僅指定會員」的會員專區區塊">${m.show_member_area ? '關閉會員專區' : '開放會員專區'}</button>
-            <button class="btn btn-sm" onclick="openVipCardModal(${m.id},'${(m.name||'').replace(/'/g,"\\'")}',${m.vip_discount||0},'${(m.vip_card_note||'').replace(/'/g,"\\'")}')" style="background:linear-gradient(135deg,#b8860b,#ffd700);color:#fff;border:none;white-space:nowrap;font-weight:600;">🃏 鼎極卡</button>
-            ${m.is_blocked
+            ${canDo('members.bookings') ? `<button class="btn btn-outline btn-sm" onclick="openMemberBookings(${m.id},'${(m.name||'').replace(/'/g,"\\'")}')" style="white-space:nowrap;">預約記錄</button>` : ''}
+            ${canDo('members.edit') ? `<button class="btn btn-outline btn-sm" onclick="openEditMemberModal(${m.id},'${(m.name||'').replace(/'/g,"\\'")}','${m.email||''}','${m.phone||''}')" style="border-color:var(--teal);color:var(--teal);white-space:nowrap;">編輯</button>` : ''}
+            ${canDo('members.area') ? `<button class="btn btn-outline btn-sm" onclick="toggleMemberArea(${m.id}, ${m.show_member_area ? 'false' : 'true'})" style="white-space:nowrap;${m.show_member_area ? 'border-color:var(--teal);color:var(--teal);' : ''}" title="開啟後，此會員可看到設定為「僅指定會員」的會員專區區塊">${m.show_member_area ? '關閉會員專區' : '開放會員專區'}</button>` : ''}
+            ${canDo('members.vip') ? `<button class="btn btn-sm" onclick="openVipCardModal(${m.id},'${(m.name||'').replace(/'/g,"\\'")}',${m.vip_discount||0},'${(m.vip_card_note||'').replace(/'/g,"\\'")}')" style="background:linear-gradient(135deg,#b8860b,#ffd700);color:#fff;border:none;white-space:nowrap;font-weight:600;">🃏 鼎極卡</button>` : ''}
+            ${!canDo('members.block') ? '' : m.is_blocked
               ? `<button class="btn btn-outline btn-sm" onclick="unblockMember(${m.id})" style="white-space:nowrap;">解除停用</button>`
               : `<button class="btn btn-sm" onclick="openBlockModal(${m.id})" style="background:#fff0ee;color:var(--red);border:1px solid #ffcdd2;white-space:nowrap;">停用</button>`}
-            <button class="btn btn-sm" onclick="deleteMember(${m.id})" style="background:#fff0ee;color:var(--red);border:1px solid #ffcdd2;white-space:nowrap;">刪除</button>
+            ${canDo('members.delete') ? `<button class="btn btn-sm" onclick="deleteMember(${m.id})" style="background:#fff0ee;color:var(--red);border:1px solid #ffcdd2;white-space:nowrap;">刪除</button>` : ''}
           </div>
         </td>
       </tr>
@@ -5958,7 +5991,7 @@ async function deleteMember(id) {
     method: 'DELETE', headers: H
   });
   if (res.ok) { toast('已刪除'); loadMembers(); }
-  else toast('刪除失敗', 'error');
+  else toast((await res.json().catch(() => ({}))).error || '刪除失敗', 'error');
 }
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -6251,13 +6284,16 @@ async function sendBroadcast() {
 }
 
 // ── CURRENT USER ──
-let _myPerms = [];
+let _myPerms = [], _myRole = '';
+function canDo(perm) { return _myRole === 'superadmin' || (_myPerms.includes(perm) && _myPerms.includes(perm.split('.')[0])); }
 async function loadCurrentUser() {
   try {
     const res = await fetch('/admin/api/me', {headers:H});
     if (res.ok) {
       const u = await res.json();
-      _myPerms = u.permissions || [];
+      _myPerms = u.permissions || []; _myRole = u.role;
+      document.body.classList.toggle('no-member-create', !canDo('members.create'));
+      if (document.getElementById('page-members')?.classList.contains('active')) loadMembers();
       const el = document.getElementById('currentUserInfo');
       if (el) el.innerHTML = `<span style="color:rgba(255,255,255,0.8);">&#128100; ${u.display_name||u.username}</span> <span style="color:var(--gold);font-size:11px;">${roleLabel(u.role)}</span>`;
       applyPermissions(_myPerms, u.role);
@@ -6315,7 +6351,7 @@ function applyPermissions(perms, role) {
   // 如果當前頁面沒有權限，跳轉到第一個有權限的頁面
   const currentPage = document.querySelector('.page.active')?.id?.replace('page-','');
   if (currentPage && !perms.includes(currentPage)) {
-    const firstAllowed = perms[0];
+    const firstAllowed = perms.find(p => PAGE_NAV_MAP[p]);
     if (firstAllowed) {
       const navEl = document.querySelector(`.nav-item[onclick*="'${firstAllowed}'"]`);
       showPage(firstAllowed, navEl);
@@ -6824,6 +6860,6 @@ window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); _pwaPr
 window.addEventListener('appinstalled', () => { document.getElementById('pwaInstallBtn').style.display = 'none'; toast('已安裝到桌面'); });
 async function pwaInstall() { if (!_pwaPrompt) return; _pwaPrompt.prompt(); await _pwaPrompt.userChoice; _pwaPrompt = null; document.getElementById('pwaInstallBtn').style.display = 'none'; }
 </script>
-<script src="/static/admin_extras.js?v=20261220ONL"></script>
+<script src="/static/admin_extras.js?v=20261226PERM"></script>
 </body>
 </html>

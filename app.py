@@ -1592,6 +1592,24 @@ class BlockedSlot(db.Model):
 
 
 
+# 後台權限代碼：頁面級（選單）＋「會員管理」頁內的細項操作。
+# 'members' 本身只代表「能看會員列表」；每個操作要另外勾選，沒勾的後端會直接拒絕。
+ADMIN_PAGE_PERMS = ['dashboard','bookings','rooms','content','photos','formfields','blocked',
+                    'lineusers','members','tier','redemption','coupons','points','consumption',
+                    'scan','chat','lineqa','linecontent','payment','accounts','logs']
+MEMBER_ACTION_PERMS = {
+    'members.contact':  '查看完整 Email／手機',
+    'members.bookings': '查看預約記錄',
+    'members.create':   '新增會員',
+    'members.edit':     '編輯會員資料',
+    'members.area':     '開放／關閉會員專區',
+    'members.vip':      '設定鼎極卡',
+    'members.block':    '停用／解除停用會員',
+    'members.delete':   '刪除會員',
+}
+ADMIN_ALL_PERMS = ADMIN_PAGE_PERMS + list(MEMBER_ACTION_PERMS)
+
+
 class AdminUser(db.Model):
     __tablename__ = 'admin_users'
     id            = db.Column(db.Integer, primary_key=True)
@@ -1614,9 +1632,7 @@ class AdminUser(db.Model):
 
     def get_permissions(self):
         import json as _j
-        ALL = ['dashboard','bookings','rooms','content','photos','formfields','blocked',
-               'lineusers','members','tier','redemption','coupons','points','consumption',
-               'scan','chat','lineqa','linecontent','payment','accounts','logs']
+        ALL = list(ADMIN_ALL_PERMS)
         if self.role == 'superadmin':
             return ALL
         if self.permissions:
@@ -2114,6 +2130,73 @@ def require_superadmin():
     if u and getattr(u, 'role', '') == 'superadmin':
         return None
     return jsonify({'error': '此操作僅限超級管理員'}), 403
+
+
+def _is_superadmin():
+    if session.get('admin_user_id') == 0:
+        return True
+    u = get_current_admin()
+    return bool(u and u.role == 'superadmin')
+
+
+def admin_has_perm(perm):
+    """目前登入的後台帳號是否有某項權限。細項（members.xxx）必須同時有 members 頁面權限。"""
+    if _is_superadmin():
+        return True
+    u = get_current_admin()
+    perms = u.get_permissions() if u else []
+    return perm in perms and perm.split('.')[0] in perms
+
+
+def require_perm(*perms):
+    """已登入且具備其中任一權限才放行。回傳錯誤 response 或 None。"""
+    err = check_admin()
+    if err:
+        return err
+    if any(admin_has_perm(p) for p in perms):
+        return None
+    label = MEMBER_ACTION_PERMS.get(perms[0])
+    return jsonify({'error': f'您的帳號沒有「{label}」的權限' if label else '您的帳號沒有此功能的權限'}), 403
+
+
+def _my_perm_limit():
+    """目前帳號可授予的權限上限；None＝不限（超級管理員）。
+    必須在修改帳號「之前」取得：改自己的帳號時，操作者與被改的是同一筆資料。"""
+    if _is_superadmin():
+        return None
+    me = get_current_admin()
+    return set(me.get_permissions()) if me else set()
+
+
+def _within_perms(u, limit):
+    """非超級管理員只能管理「權限不超過自己」的帳號，避免替自己或別人加權限。"""
+    return limit is None or (u.role != 'superadmin' and set(u.get_permissions()) <= limit)
+
+
+def _can_see_member_contact():
+    return admin_has_perm('members.contact') or admin_has_perm('members.edit')   # 能編輯就必須看得到
+
+
+def _mask_phone(v):
+    v = v or ''
+    return (v[:4] + '***' + v[-3:]) if len(v) >= 9 else ('***' if v else v)
+
+
+def _mask_email(v):
+    if not v:
+        return v
+    name, _, dom = v.partition('@')
+    return name[:2] + '***' + (f'@{dom}' if dom else '')
+
+
+def member_admin_dict(m):
+    """後台用的會員資料：沒有「查看完整 Email／手機」權限時遮蔽聯絡方式與個資。"""
+    d = m.to_dict()
+    if not _can_see_member_contact():
+        d['email'], d['phone'] = _mask_email(d['email']), _mask_phone(d['phone'])
+        for k in ('carrier_code', 'birthday', 'id_number', 'home_phone', 'address'):
+            d[k] = ''
+    return d
 
 
 def get_current_admin():
@@ -5018,10 +5101,7 @@ def admin_me():
     if u:
         return jsonify(u.to_dict())
     return jsonify({'username': 'admin', 'role': 'superadmin',
-                    'permissions': ['dashboard','bookings','rooms','content','photos',
-                                    'formfields','blocked','lineusers','members','tier',
-                                    'redemption','coupons','points','consumption','scan',
-                                    'chat','lineqa','linecontent','payment','accounts','logs']})
+                    'permissions': list(ADMIN_ALL_PERMS)})
 
 
 # ─────────────────────────────────────────────
@@ -6124,7 +6204,7 @@ with app.app_context():
 
 @app.route('/admin/api/accounts', methods=['GET'])
 def admin_get_accounts():
-    err = check_admin()
+    err = require_perm('accounts')
     if err: return err
     users = AdminUser.query.order_by(AdminUser.created_at).all()
     _me = get_current_admin()
@@ -6139,8 +6219,9 @@ def admin_get_accounts():
 
 @app.route('/admin/api/accounts', methods=['POST'])
 def admin_create_account():
-    err = check_admin()
+    err = require_perm('accounts')
     if err: return err
+    limit = _my_perm_limit()
     d = request.get_json() or {}
     if not d.get('username', '').strip():
         return jsonify({'error': '請填寫帳號'}), 400
@@ -6162,6 +6243,8 @@ def admin_create_account():
     if d.get('permissions') is not None:
         import json as _j
         u.permissions = _j.dumps(d['permissions'], ensure_ascii=False)
+    if not _within_perms(u, limit):
+        return jsonify({'error': '不能建立權限比自己高的帳號'}), 403
     try:
         db.session.add(u)
         db.session.commit()
@@ -6172,9 +6255,12 @@ def admin_create_account():
 
 @app.route('/admin/api/accounts/<int:uid>', methods=['PUT'])
 def admin_update_account(uid):
-    err = check_admin()
+    err = require_perm('accounts')
     if err: return err
+    limit = _my_perm_limit()
     u = AdminUser.query.get_or_404(uid)
+    if not _within_perms(u, limit):
+        return jsonify({'error': '不能修改權限比自己高的帳號'}), 403
     d = request.get_json() or {}
     import json as _j
     allowed_roles = {'staff', 'admin', 'superadmin'}
@@ -6187,6 +6273,9 @@ def admin_update_account(uid):
             return jsonify({'error': '密碼至少 6 碼'}), 400
         u.set_password(pw)
     if 'permissions' in d: u.permissions = _j.dumps(d['permissions'], ensure_ascii=False)
+    if not _within_perms(u, limit):
+        db.session.rollback()
+        return jsonify({'error': '不能給予自己沒有的權限'}), 403
     try:
         db.session.commit()
     except Exception as e:
@@ -6196,9 +6285,12 @@ def admin_update_account(uid):
 
 @app.route('/admin/api/accounts/<int:uid>', methods=['DELETE'])
 def admin_delete_account(uid):
-    err = check_admin()
+    err = require_perm('accounts')
     if err: return err
+    limit = _my_perm_limit()
     u = AdminUser.query.get_or_404(uid)
+    if not _within_perms(u, limit):
+        return jsonify({'error': '不能刪除權限比自己高的帳號'}), 403
     if session.get('admin_user_id') == u.id:
         return jsonify({'error': '不能刪除目前登入的帳號'}), 400
     if u.role == 'superadmin' and AdminUser.query.filter_by(role='superadmin').count() <= 1:
@@ -6977,7 +7069,7 @@ def member_reset_password():
 
 @app.route('/admin/api/members', methods=['GET'])
 def admin_get_members():
-    err = check_admin()
+    err = require_perm('members', 'points')
     if err: return err
     q = Member.query
     if kw := request.args.get('q'):
@@ -6992,12 +7084,12 @@ def admin_get_members():
         elif v == 'active':
             q = q.filter(Member.is_blocked == False)
     members = q.order_by(Member.created_at.desc()).all()
-    return jsonify([m.to_dict() for m in members])
+    return jsonify([member_admin_dict(m) for m in members])
 
 
 @app.route('/admin/api/members/<int:mid>/block', methods=['POST'])
 def admin_block_member(mid):
-    err = check_admin()
+    err = require_perm('members.block')
     if err: return err
     m = Member.query.get_or_404(mid)
     d = request.get_json() or {}
@@ -7016,7 +7108,7 @@ def admin_block_member(mid):
 
 @app.route('/admin/api/members/<int:mid>/unblock', methods=['POST'])
 def admin_unblock_member(mid):
-    err = check_admin()
+    err = require_perm('members.block')
     if err: return err
     m = Member.query.get_or_404(mid)
     m.is_blocked   = False
@@ -7028,10 +7120,13 @@ def admin_unblock_member(mid):
 
 @app.route('/admin/api/members/<int:mid>', methods=['PATCH'])
 def admin_update_member(mid):
-    err = check_admin()
+    err = require_perm('members.edit', 'members.area')
     if err: return err
     m = Member.query.get_or_404(mid)
     d = request.get_json() or {}
+    # 「編輯資料」與「開放會員專區」共用這支 API，依實際送出的欄位分別檢查
+    if 'show_member_area' in d and (err := require_perm('members.area')): return err
+    if any(k != 'show_member_area' for k in d) and (err := require_perm('members.edit')): return err
 
     new_email = (d.get('email') or '').strip().lower() or None
     new_phone = (d.get('phone') or '').strip() or None
@@ -7051,13 +7146,13 @@ def admin_update_member(mid):
     if d.get('password'):
         m.set_password(d['password'].strip())
     db.session.commit()
-    return jsonify({'success': True, 'member': m.to_dict()})
+    return jsonify({'success': True, 'member': member_admin_dict(m)})
 
 
 @app.route('/admin/api/members', methods=['POST'])
 def admin_create_member():
     """後台新增會員（後台建立者視為已驗證）"""
-    err = check_admin()
+    err = require_perm('members.create')
     if err: return err
     d = request.get_json() or {}
     name  = (d.get('name') or '').strip()[:50]
@@ -7080,12 +7175,12 @@ def admin_create_member():
         m.set_password(pw)
     db.session.add(m)
     db.session.commit()
-    return jsonify({'success': True, 'member': m.to_dict()}), 201
+    return jsonify({'success': True, 'member': member_admin_dict(m)}), 201
 
 
 @app.route('/admin/api/members/<int:mid>', methods=['DELETE'])
 def admin_delete_member(mid):
-    err = check_admin()
+    err = require_perm('members.delete')
     if err: return err
     m = Member.query.get_or_404(mid)
     _conds = [c for c in [Booking.customer_phone == m.phone if m.phone else None,
@@ -7103,7 +7198,7 @@ def admin_delete_member(mid):
 
 @app.route('/admin/api/members/<int:mid>/bookings', methods=['GET'])
 def admin_member_bookings(mid):
-    err = check_admin()
+    err = require_perm('members.bookings')
     if err: return err
     m = Member.query.get_or_404(mid)
     conditions = []
@@ -7113,7 +7208,11 @@ def admin_member_bookings(mid):
         return jsonify([])
     bookings = Booking.query.filter(db.or_(*conditions))\
         .order_by(Booking.date.desc(), Booking.start_time.desc()).all()
-    return jsonify([b.to_dict() for b in bookings])
+    out = [b.to_dict() for b in bookings]
+    if not _can_see_member_contact():
+        for x in out:
+            x['customer_email'], x['customer_phone'] = _mask_email(x['customer_email']), _mask_phone(x['customer_phone'])
+    return jsonify(out)
 
 # ─────────────────────────────────────────────
 # Admin — Blocked Slots
@@ -7599,7 +7698,7 @@ def admin_adjust_points(mid):
 
 @app.route('/admin/api/members/<int:mid>/vip', methods=['PATCH'])
 def admin_set_vip_card(mid):
-    err = check_admin()
+    err = require_perm('members.vip')
     if err: return err
     m = Member.query.get_or_404(mid)
     d = request.get_json() or {}
@@ -7609,7 +7708,7 @@ def admin_set_vip_card(mid):
     m.vip_discount  = disc
     m.vip_card_note = (d.get('vip_card_note') or '').strip()[:200]
     db.session.commit()
-    return jsonify({'success': True, 'member': m.to_dict()})
+    return jsonify({'success': True, 'member': member_admin_dict(m)})
 
 
 @app.route('/admin/api/points/transactions', methods=['GET'])

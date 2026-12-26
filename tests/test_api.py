@@ -392,6 +392,43 @@ ok('搶訂', '8 人同時訂同一時段只成立 1 筆', sorted(res).count(201)
 A.post(f'{B}/admin/api/accounts', json={'username': 'qastaff', 'password': 'pw123456', 'role': 'staff', 'display_name': 'QA員工', 'permissions': ['bookings'], 'is_active': True})
 S = requests.Session(); S.post(f'{B}/admin/api/login', json={'username': 'qastaff', 'password': 'pw123456'})
 ok('權限', '員工不能刪登入紀錄', S.delete(f'{B}/admin/api/login-logs/1').status_code == 403)
+def staff(name, perms, role='staff'):
+    A.post(f'{B}/admin/api/accounts', json={'username': name, 'password': 'pw123456', 'role': role, 'permissions': perms})
+    x = requests.Session(); x.post(f'{B}/admin/api/login', json={'username': name, 'password': 'pw123456'}); return x
+_mid = j(A.post(f'{B}/admin/api/members', json={'name': 'QA權限', 'email': 'qaperm@example.com', 'phone': '0911222333'}))['member']['id']
+MU = f'{B}/admin/api/members/{_mid}'
+MEMBER_OPS = {
+    'members.bookings': lambda s: s.get(f'{MU}/bookings'),
+    'members.create':   lambda s: s.post(f'{B}/admin/api/members', json={}),          # 有權限時回 400（沒填姓名）
+    'members.edit':     lambda s: s.patch(MU, json={'name': 'QA權限', 'email': 'qaperm@example.com', 'phone': '0911222333'}),
+    'members.area':     lambda s: s.patch(MU, json={'show_member_area': True}),
+    'members.vip':      lambda s: s.patch(f'{MU}/vip', json={'vip_discount': 0}),
+    'members.block':    lambda s: s.post(f'{MU}/unblock'),
+    'members.delete':   lambda s: s.delete(MU),
+}
+ok('會員權限', '沒有會員管理權限：看不到會員列表', S.get(f'{B}/admin/api/members').status_code == 403)
+V = staff('qaview', ['members'])
+vc = {k: f(V).status_code for k, f in MEMBER_OPS.items()}
+ok('會員權限', '只勾會員管理：所有操作都被後端拒絕', set(vc.values()) == {403}, vc)
+vm = next((m for m in j(V.get(f'{B}/admin/api/members')) if m['id'] == _mid), {})
+ok('會員權限', '只勾會員管理：看得到列表但聯絡資料遮蔽', vm.get('email') == 'qa***@example.com' and vm.get('phone') == '0911***333', vm)
+CT = staff('qacontact', ['members', 'members.contact'])
+ok('會員權限', '勾選完整聯絡資料後不遮蔽', any(m['phone'] == '0911222333' for m in j(CT.get(f'{B}/admin/api/members'))))
+ok('會員權限', '只有細項、沒勾會員管理：無效', staff('qaorphan', ['members.delete']).delete(MU).status_code == 403)
+for _i, _p in enumerate(MEMBER_OPS):   # 刪除排最後
+    x = staff(f'qaop{_i}', ['members', _p])
+    got = {k: f(x).status_code for k, f in MEMBER_OPS.items() if k != _p}
+    ok('會員權限', f'只勾 {_p}：只能做這一項', set(got.values()) == {403} and MEMBER_OPS[_p](x).status_code in (200, 400), got)
+ok('會員權限', '一般員工不能改帳號權限', V.get(f'{B}/admin/api/accounts').status_code == 403)
+AM = staff('qaaccmgr', ['accounts', 'members'], 'admin')
+_ids = {u['username']: u['id'] for u in j(A.get(f'{B}/admin/api/accounts'))}
+AU = f'{B}/admin/api/accounts'
+ok('會員權限', '帳號管理員不能替自己加權限', AM.put(f"{AU}/{_ids['qaaccmgr']}", json={'permissions': ['accounts', 'members', 'members.delete']}).status_code == 403)
+ok('會員權限', '帳號管理員不能升自己為超級管理員', AM.put(f"{AU}/{_ids['qaaccmgr']}", json={'role': 'superadmin'}).status_code == 403)
+ok('會員權限', '帳號管理員不能改超級管理員密碼', AM.put(f"{AU}/{_ids['admin']}", json={'password': 'hacked123'}).status_code == 403)
+ok('會員權限', '帳號管理員不能建立更高權限帳號', AM.post(AU, json={'username': 'qaup', 'password': 'pw123456', 'role': 'admin'}).status_code == 403)
+ok('會員權限', '帳號管理員可管理權限較低的帳號', AM.put(f"{AU}/{_ids['qaview']}", json={'display_name': 'x'}).status_code == 200)
+ok('會員權限', '被拒絕後權限沒有改變', next(u for u in j(A.get(AU)) if u['username'] == 'qaaccmgr')['permissions'] == ['accounts', 'members'])
 codes = [requests.post(f'{B}/admin/api/login', json={'username': 'nobody', 'password': 'x'}).status_code for _ in range(6)]
 ok('安全', '後台登入失敗 5 次後鎖定', codes[-1] == 429, codes)
 au = j(A.get(f'{B}/admin/api/audit-logs?q=優惠券'))

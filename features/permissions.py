@@ -110,6 +110,8 @@ RULES = {
     ('GET', '/admin/api/scan/member'): ('scan',),
     ('POST', '/admin/api/scan/earn-points'): ('scan',),
     ('GET', '/admin/api/scan/history'): ('scan',),
+    ('POST', '/admin/api/scan/use-coupon'): ('scan',),
+    ('GET', '/admin/api/benefits'): ('tier',),
     ('GET', '/admin/api/tier-settings'): ('tier',),
     ('POST', '/admin/api/tier-settings'): ('tier',),
     ('GET', '/admin/api/membership/stats'): ('members', 'tier'),

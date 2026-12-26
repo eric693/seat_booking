@@ -1371,6 +1371,7 @@ input[list]::-webkit-calendar-picker-indicator { display: none !important; }
                     </div>
                   </div>
                 </div>
+                <div id="scan-store-coupons" style="margin-top:10px;"></div>
                 <div id="scan-error-banner" style="display:none;background:#fff0ee;color:var(--red);border:1px solid #ffcdd2;border-radius:8px;padding:10px 14px;font-size:13px;margin-top:8px;"></div>
               </div>
 
@@ -1857,6 +1858,19 @@ input[list]::-webkit-calendar-picker-indicator { display: none !important; }
               </div>
             </div>
 
+            <!-- 生日升等抽獎 -->
+            <div class="content-section" style="grid-column:1/-1;">
+              <div class="cs-head">生日升等抽獎（白卡 → 綠卡）</div>
+              <div class="cs-body">
+                <div class="cs-field" style="max-width:320px;">
+                  <label class="cs-label">每月抽出名額（0＝不舉辦）</label>
+                  <input class="finput" type="number" id="t-bday_lottery_winners" min="0" step="1" placeholder="1">
+                </div>
+                <p style="font-size:12px;color:var(--ink-60);margin:8px 0;">生日當月有消費的白卡會員自動取得資格，次月 1 日由系統抽出、直接升等並通知得獎者。</p>
+                <div id="benefits-status" style="font-size:13px;line-height:1.9;"></div>
+              </div>
+            </div>
+
             <!-- 通路優惠 -->
             <div class="content-section" style="grid-column:1/-1;">
               <div class="cs-head">通路優惠設定</div>
@@ -1867,7 +1881,11 @@ input[list]::-webkit-calendar-picker-indicator { display: none !important; }
                     <input class="finput" type="number" id="t-weekly_discount_min" min="0" step="10" placeholder="777">
                   </div>
                   <div class="cs-field">
-                    <label class="cs-label">門市生日折扣（%，例：85 代表85折）</label>
+                    <label class="cs-label">週一/三/五 折扣（90 代表9折；留空＝不提供）</label>
+                    <input class="finput" type="number" id="t-weekly_discount" min="1" max="99" step="1" placeholder="未提供">
+                  </div>
+                  <div class="cs-field">
+                    <label class="cs-label">門市生日券折扣（例：85 代表85折；100＝不發）</label>
                     <input class="finput" type="number" id="t-store_discount" min="1" max="100" step="1" placeholder="85">
                   </div>
 
@@ -1877,8 +1895,12 @@ input[list]::-webkit-calendar-picker-indicator { display: none !important; }
 
             <!-- 會籍有效期 -->
             <div class="content-section">
-              <div class="cs-head">會籍有效期限</div>
+              <div class="cs-head">會籍與點數有效期限</div>
               <div class="cs-body">
+                <div class="cs-field">
+                  <label class="cs-label">點數有效期限（取得後幾個月到期；0＝永久有效）</label>
+                  <input class="finput" type="number" id="t-points_expiry_months" min="0" step="1" placeholder="24">
+                </div>
                 <div class="cs-field">
                   <label class="cs-label">綠卡有效年限（年）</label>
                   <input class="finput" type="number" id="t-green_validity_years" min="1" step="1" placeholder="2">
@@ -5589,7 +5611,7 @@ function renderCoupons() {
       : '<span style="color:var(--ink-60);">停用</span>';
     return `<tr>
       <td><code style="font-size:12px;background:var(--gold-light);padding:2px 6px;border-radius:4px;">${escH(c.code)}</code></td>
-      <td>${escH(c.name)}</td><td>${discStr}</td><td>${minStr}</td><td>${usesStr}</td>
+      <td>${escH(c.name)}${c.store_only ? ' <span class="badge badge-gray">門市券</span>' : c.issue_only ? ' <span class="badge badge-gray">系統發放</span>' : ''}</td><td>${discStr}</td><td>${minStr}</td><td>${usesStr}</td>
       <td style="font-size:12px;">${dateStr}</td><td>${statusTag}</td>
       <td>${c.claimed_count||0} 人</td>
       <td>
@@ -6462,6 +6484,24 @@ function onScanInputChange() {
   }
 }
 
+function renderStoreCoupons(list) {
+  document.getElementById('scan-store-coupons').innerHTML = (list || []).map(c =>
+    `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;border:1px dashed var(--gold);border-radius:8px;padding:8px 12px;margin-top:6px;font-size:13px;">
+      <span><strong>${escH(c.name)}</strong>　<span style="color:var(--ink-60);">有效至 ${escH(c.end_date || '不限')}</span></span>
+      <button class="btn btn-outline btn-sm" onclick="useStoreCoupon(${c.id}, this)">核銷</button></div>`).join('');
+}
+
+async function useStoreCoupon(id, btn) {
+  if (!confirm('確定核銷這張門市券？核銷後無法復原。')) return;
+  btn.disabled = true;
+  try {
+    const r = await fetch('/admin/api/scan/use-coupon', { method: 'POST', headers: { ...H, 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) });
+    const d = await r.json();
+    if (!r.ok) { toast(d.error || '核銷失敗', 'error'); btn.disabled = false; return; }
+    renderStoreCoupons(d.store_coupons); toast('已核銷');
+  } catch { toast('核銷失敗', 'error'); btn.disabled = false; }
+}
+
 async function doScanLookup() {
   const code = document.getElementById('scan-barcode-input').value.trim();
   if (!code) return;
@@ -6487,6 +6527,7 @@ async function doScanLookup() {
     document.getElementById('scan-member-number').textContent = `會員號碼：${data.member_number}`;
     document.getElementById('scan-member-points').textContent = (data.points || 0).toLocaleString();
     document.getElementById('scan-member-card').style.display = 'block';
+    renderStoreCoupons(data.store_coupons);
     document.getElementById('scan-error-banner').style.display = 'none';
     document.getElementById('scan-form-card').style.display = 'block';
     document.getElementById('scan-submit-msg').style.display = 'none';
@@ -6818,7 +6859,7 @@ const _TIER_KEYS = [
   'bday_green_amount','bday_green_min',
   'bday_black_amount','bday_black_min',
   'green_validity_years','black_validity_years','white_inactive_years',
-  'store_discount','weekly_discount_min',
+  'store_discount','weekly_discount_min','weekly_discount','bday_lottery_winners','points_expiry_months',
   'join_desc',
   'terms_management','terms_points','terms_coupons','terms_upgrade','terms_modification',
   'tbl_sec_join_gift','tbl_sec_bday_gift','tbl_sec_channel','tbl_sec_pts',
@@ -6827,6 +6868,16 @@ const _TIER_KEYS = [
   'desc_white_register','desc_bday_lottery','desc_vip_service',
   'hint_white','hint_green','hint_black'
 ];
+
+async function loadBenefitsStatus() {
+  const el = document.getElementById('benefits-status');
+  try {
+    const d = await (await fetch('/admin/api/benefits', { headers: H })).json();
+    el.innerHTML = `<div>本月（${escH(d.period)}）目前符合資格：<strong>${d.entrants.length}</strong> 人${d.entrants.length ? `（${escH(d.entrants.join('、'))}）` : ''}</div>`
+      + `<div style="color:var(--ink-60);">${d.members} 位會員中有 ${d.no_birthday} 位未填生日，無法領取生日禮與參加抽獎</div>`
+      + d.draws.map(x => `<div>${escH(x.period)}：${x.entrants} 人參加，得獎：${escH(x.winners.join('、') || '無')}</div>`).join('');
+  } catch { el.textContent = '抽獎資料載入失敗'; }
+}
 
 async function loadTierSettings() {
   try {
@@ -6845,6 +6896,7 @@ async function loadTierSettings() {
       if (el && data[k] !== undefined) el.value = data[k];
     });
     toast('會員等級設定已載入');
+    loadBenefitsStatus();
   } catch { toast('載入失敗', 'error'); }
 }
 

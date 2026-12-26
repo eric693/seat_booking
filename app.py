@@ -1861,6 +1861,8 @@ class Coupon(db.Model):
     room_ids       = db.Column(db.Text, default='')          # comma-separated room IDs, '' = all rooms
     valid_time_from = db.Column(db.String(5), default='')    # 'HH:MM', '' = no restriction
     valid_time_to   = db.Column(db.String(5), default='')
+    issue_only     = db.Column(db.Boolean, default=False)   # 只有被發放的會員能用（入會禮、生日禮），不能靠輸入代碼領取
+    store_only     = db.Column(db.Boolean, default=False)   # 門市券：由店員在「掃碼累點」核銷，不能線上折抵
     created_at     = db.Column(db.DateTime, default=tw_now)
 
     def to_dict(self):
@@ -1880,6 +1882,8 @@ class Coupon(db.Model):
             'room_ids': self.room_ids or '',
             'valid_time_from': self.valid_time_from or '',
             'valid_time_to': self.valid_time_to or '',
+            'issue_only': bool(self.issue_only),
+            'store_only': bool(self.store_only),
             'created_at': self.created_at.strftime('%Y-%m-%d') if self.created_at else '',
         }
 
@@ -1890,6 +1894,7 @@ class MemberCoupon(db.Model):
     member_id  = db.Column(db.Integer, db.ForeignKey('members.id'), nullable=False)
     coupon_id  = db.Column(db.Integer, db.ForeignKey('coupons.id'), nullable=False)
     is_used    = db.Column(db.Boolean, default=False)
+    expires_on = db.Column(db.String(10), default='')   # 個人到期日（會籍終止時設定）；空白＝依優惠券期限
     used_at    = db.Column(db.DateTime)
     booking_id = db.Column(db.Integer)
     created_at = db.Column(db.DateTime, default=tw_now)
@@ -2262,9 +2267,12 @@ def get_ip_location(ip):
 
 
 def generate_booking_number():
-    today = tw_now().strftime('%Y%m%d')
-    count = Booking.query.filter(Booking.booking_number.like(f'MR{today}%')).count()
-    return f'MR{today}{str(count + 1).zfill(4)}'
+    """當日流水號（最大號＋1）。加鎖到交易結束，避免同時下單撞號；刪除預約也不影響後續編號。"""
+    if db.engine.dialect.name == 'postgresql':
+        db.session.execute(db.text("SELECT pg_advisory_xact_lock(hashtext('booking-number'))"))
+    prefix = f"MR{tw_now().strftime('%Y%m%d')}"
+    nums = [n[len(prefix):] for (n,) in db.session.query(Booking.booking_number).filter(Booking.booking_number.like(prefix + '%'))]
+    return f'{prefix}{max((int(n) for n in nums if n.isdigit()), default=0) + 1:04d}'
 
 
 def _upload_ext(f):
@@ -3009,7 +3017,8 @@ def room_block_quote(room_id):
     room = Room.query.get_or_404(room_id)
     ids = [x for x in (request.args.get('blocks') or '').split(',') if x]
     price, labels = calc_block_price(room_block_config(room), ids)
-    return jsonify({'price': price, 'applied': labels})
+    label, off = auto_discount(_get_current_member(), price, request.args.get('date'), web=True)
+    return jsonify({'price': price, 'applied': labels, 'discount_label': label, 'discount': off, 'total': price - off})
 
 
 @app.route('/api/rooms/<int:room_id>/availability')
@@ -3205,83 +3214,22 @@ def create_booking():
             return jsonify({'error': '單次預約不能超過 24 小時'}), 400
 
         original_price = _block_price if _block_price is not None else max(0, int(dur * room.hourly_rate))
-        price = original_price
-        coupon_code    = ''
-        discount_amount = 0
-        # ── VIP 鼎極卡自動折扣 ──
-        _mid = session.get('member_id')
-        _vip_member = Member.query.get(_mid) if _mid else None
-        _vip_pct = (_vip_member.vip_discount or 0) if _vip_member else 0
-        if _vip_pct > 0:
-            _vip_disc = round(original_price * (1 - _vip_pct / 100))
-            discount_amount += _vip_disc
-            price = max(0, price - _vip_disc)
-            coupon_code = f'VIP鼎極卡{_vip_pct}折'
-        # ── 優惠碼套用 ──
+        # ── 折扣：鼎極卡／週一三五優惠（擇優）＋一張優惠券，與前台試算同一套計算 ──
+        _me = Member.query.get(session['member_id'])
+        _auto_label, _auto = auto_discount(_me, original_price, data['date'], web=True)
         _coupon_code = (data.get('coupon_code') or '').strip().upper()
-        if _coupon_code and not member_module_enabled(
-                Member.query.get(session.get('member_id')) if session.get('member_id') else None, 'booking_coupon'):
+        if not member_module_enabled(_me, 'booking_coupon'):
             _coupon_code = ''   # 後台未開放預約優惠碼：忽略
+        _c, _coupon_disc = None, 0
         if _coupon_code:
-            _c = Coupon.query.filter_by(code=_coupon_code, is_active=True).first()
-            if not _c:
-                return jsonify({'error': '優惠碼不存在或已停用'}), 400
-            if _c:
-                # min_tier check
-                if _c.min_tier:
-                    _booking_member = Member.query.filter(
-                        (Member.phone == data.get('customer_phone', data.get('phone', ''))) |
-                        (Member.email == data.get('customer_email', data.get('email', '')))
-                    ).first()
-                    _member_tier = _calc_member_tier(_booking_member) if _booking_member else 'white'
-                    _need = norm_tier(_c.min_tier)
-                    if TIER_ORDER.get(_member_tier, 0) < TIER_ORDER.get(_need, 0):
-                        _tier_label = TIER_LABELS.get(_need, _need)
-                        return jsonify({'success': False, 'error': f'此優惠券限{_tier_label}以上會員使用'}), 400
-                # first_booking_only check
-                if _c.first_booking_only:
-                    _existing = Booking.query.filter(
-                        (Booking.customer_phone == data.get('customer_phone', data.get('phone', ''))) |
-                        (Booking.customer_email == data.get('customer_email', data.get('email', '')))
-                    ).filter(Booking.status != 'cancelled').count()
-                    if _existing > 0:
-                        return jsonify({'success': False, 'error': '此優惠券僅限首次預約使用'}), 400
-                # room_ids check
-                if _c.room_ids:
-                    _allowed_rooms = [r.strip() for r in _c.room_ids.split(',') if r.strip()]
-                    if str(data.get('room_id', '')) not in _allowed_rooms:
-                        return jsonify({'success': False, 'error': '此優惠券不適用於所選會議室'}), 400
-                # valid_time check
-                if _c.valid_time_from and _c.valid_time_to:
-                    _bk_start = data.get('start_time', '')
-                    if _bk_start and not (_c.valid_time_from <= _bk_start <= _c.valid_time_to):
-                        return jsonify({'success': False, 'error': f'此優惠券僅限 {_c.valid_time_from}–{_c.valid_time_to} 時段使用'}), 400
-                today_str = tw_now().strftime('%Y-%m-%d')
-                # 不符合條件時明確回報，避免默默以原價成立訂單
-                if _c.start_date and today_str < _c.start_date:
-                    return jsonify({'error': f'優惠券 {_c.start_date} 才開始'}), 400
-                if _c.end_date and today_str > _c.end_date:
-                    return jsonify({'error': '優惠券已過期'}), 400
-                if _c.max_uses and _c.used_count >= _c.max_uses:
-                    return jsonify({'error': '優惠券已達使用上限'}), 400
-                if _c.min_spend and original_price < _c.min_spend:
-                    return jsonify({'error': f'此優惠券需單筆消費滿 NT${int(_c.min_spend)} 才可使用'}), 400
-                _mc = MemberCoupon.query.filter_by(
-                    member_id=session.get('member_id'), coupon_id=_c.id).first()
-                if _mc and _mc.is_used:
-                    return jsonify({'error': '您已使用過此優惠券'}), 400
-                if not _mc and session.get('member_id'):
-                    # 直接輸入優惠碼視同領取，自動加入會員帳戶
-                    db.session.add(MemberCoupon(
-                        member_id=session['member_id'], coupon_id=_c.id))
-                if _c.discount_type == 'percent':
-                    _coupon_disc = round(price * (_c.discount_value / 100))
-                else:
-                    _coupon_disc = min(int(_c.discount_value), price)
-                discount_amount += _coupon_disc
-                price = max(0, price - _coupon_disc)
-                coupon_code = (_coupon_code if not coupon_code
-                               else coupon_code + '+' + _coupon_code)
+            _c, _, _cerr = check_coupon(_coupon_code, _me, original_price, room.id, start_time,
+                                        data['phone'].strip(), data['email'].strip())
+            if _cerr:   # 不符合條件時明確回報，避免默默以原價成立訂單
+                return jsonify({'error': _cerr}), 400
+            _coupon_disc = coupon_off(_c, original_price - _auto)
+        discount_amount = _auto + _coupon_disc
+        price = original_price - discount_amount
+        coupon_code = '+'.join(x for x in (_auto_label if _auto else '', _coupon_code if _coupon_disc else '') if x)
 
         _me_member = Member.query.get(session['member_id'])
         line_uid = data.get('line_user_id', '') or (_me_member.line_user_id or '')
@@ -3342,17 +3290,11 @@ def create_booking():
             )
             db.session.add(booking)
             db.session.flush()  # 取得 booking.id
-            # 標記優惠券已使用（coupon_code 可能是 "VIP85折+PROMO100" 等組合，逐一拆解）
-            if _coupon_code and discount_amount > 0:
-                _c2 = Coupon.query.filter_by(code=_coupon_code).first()
-                if _c2:
-                    _mc2 = MemberCoupon.query.filter_by(
-                        member_id=session.get('member_id'), coupon_id=_c2.id).first()
-                    if _mc2:
-                        _mc2.is_used = True
-                        _mc2.used_at = tw_now()
-                        _mc2.booking_id = booking.id
-                    _c2.used_count = (_c2.used_count or 0) + 1
+            if _coupon_disc:
+                _cerr = consume_coupon(session['member_id'], _c.id, booking.id)
+                if _cerr:
+                    db.session.rollback()
+                    return jsonify({'error': _cerr}), 400
             db.session.commit()
         booking = Booking.query.get(booking.id)
 
@@ -3940,7 +3882,18 @@ def flex_input_email() -> dict:
     }
 
 
-def flex_confirm_booking(sess: dict) -> dict:
+def _line_member(sess, uid):
+    return Member.query.filter_by(phone=sess.get('phone') or '\x01').first() or \
+           Member.query.filter_by(line_user_id=uid or '\x01').first()
+
+
+def _line_price_text(sess, uid, original, suffix=''):
+    """確認畫面的費用：有自動折扣時顯示折後價與原價。"""
+    label, off = auto_discount(_line_member(sess, uid), original, sess.get('date'))
+    return f'NT$ {original - off:,}{suffix}' + (f'（{label}，原價 NT$ {original:,}）' if off else '')
+
+
+def flex_confirm_booking(sess: dict, uid: str = '') -> dict:
     """Step 5：確認預約資料"""
     room_name = sess.get('room_name', '—')
     date_str  = sess.get('date', '—')
@@ -3959,7 +3912,7 @@ def flex_confirm_booking(sess: dict) -> dict:
 
     if sess.get('blocks'):
         start_t, end_t = sess.get('blocks_text', ''), ''
-        price_txt = f"NT$ {int(sess.get('block_price', 0)):,}" + (
+        price_txt = _line_price_text(sess, uid, int(sess.get('block_price', 0))) + (
             f"（{sess['block_labels']}）" if sess.get('block_labels') else '')
     # 計算金額
     elif True:
@@ -3968,7 +3921,7 @@ def flex_confirm_booking(sess: dict) -> dict:
         eh, em = map(int, end_t.split(':'))
         dur = (eh * 60 + em - sh * 60 - sm) / 60
         price = int(dur * sess.get('hourly_rate', 0))
-        price_txt = f'NT$ {price:,}  /{  _fmt_duration(dur)}'
+        price_txt = _line_price_text(sess, uid, price, f'  /{_fmt_duration(dur)}')
       except Exception:
         price_txt = '—'
 
@@ -4344,7 +4297,7 @@ def _handle_booking_flow(uid: str, rtok: str, text: str, lu):
             sess['step']  = 'confirm'
             sess['email'] = ''
             _save_sess(lu, sess)
-            reply_line(rtok, [flex_confirm_booking(sess)])
+            reply_line(rtok, [flex_confirm_booking(sess, uid)])
             return True
         if not _re2.match(r'^[^\s@]+@[^\s@]+\.[^\s@]+$', text.strip()):
             reply_line(rtok, [flex_not_found('Email 格式不正確',
@@ -4353,7 +4306,7 @@ def _handle_booking_flow(uid: str, rtok: str, text: str, lu):
         sess['step']  = 'confirm'
         sess['email'] = text.strip()
         _save_sess(lu, sess)
-        reply_line(rtok, [flex_confirm_booking(sess)])
+        reply_line(rtok, [flex_confirm_booking(sess, uid)])
         return True
 
     # ── Step 5：確認送出 ──
@@ -4378,20 +4331,13 @@ def _handle_booking_flow(uid: str, rtok: str, text: str, lu):
                     '請重新開始預約，輸入「預約」繼續')])
                 return True
 
-            # 計算費用（含 VIP 鼎極卡自動折扣，與網頁預約一致）
+            # 計算費用（自動折扣與網頁預約一致）
             sh, sm = map(int, sess['start_time'].split(':'))
             eh, em = map(int, sess['end_time'].split(':'))
             dur   = (eh * 60 + em - sh * 60 - sm) / 60
             original = max(0, int(dur * sess.get('hourly_rate', 0)))
-            price = original
-            _cp_code, _cp_disc = '', 0
-            _vip_m = Member.query.filter_by(phone=sess['phone']).first() or \
-                     Member.query.filter_by(line_user_id=uid).first()
-            _vip_pct = (_vip_m.vip_discount or 0) if _vip_m else 0
-            if _vip_pct > 0:
-                _cp_disc = round(original * (1 - _vip_pct / 100))
-                price = max(0, price - _cp_disc)
-                _cp_code = f'VIP鼎極卡{_vip_pct}折'
+            _cp_code, _cp_disc = auto_discount(_line_member(sess, uid), original, sess['date'])
+            price = original - _cp_disc
 
             # 建立預約
             booking = Booking(
@@ -4469,14 +4415,8 @@ def _line_submit_block_booking(uid, rtok, lu, sess):
         segs = [{'start': g['start'], 'end': g['end']} for g in block_segments(cfg, sel)]
         dur = sum(_seg_range(g['start'], g['end'])[1] - _seg_range(g['start'], g['end'])[0] for g in segs) / 60
         original = price
-        _cp_code, _cp_disc = '', 0
-        _vip_m = Member.query.filter_by(phone=sess['phone']).first() or \
-                 Member.query.filter_by(line_user_id=uid).first()
-        _vip_pct = (_vip_m.vip_discount or 0) if _vip_m else 0
-        if _vip_pct > 0:
-            _cp_disc = round(original * (1 - _vip_pct / 100))
-            price = max(0, price - _cp_disc)
-            _cp_code = f'VIP鼎極卡{_vip_pct}折'
+        _cp_code, _cp_disc = auto_discount(_line_member(sess, uid), original, sess['date'])
+        price = original - _cp_disc
         booking = Booking(
             booking_number  = generate_booking_number(),
             room_id         = room.id,
@@ -6736,6 +6676,12 @@ def member_line_login():
         lu.display_name = name
     m.last_login = tw_now()
     db.session.commit()
+    if created:
+        try:
+            grant_join(m)
+        except Exception as _jce:
+            db.session.rollback()
+            print(f'[line-login] 入會禮發放失敗：{_jce}')
     session['member_id'] = m.id
     d = m.to_dict()
     d['created'] = created
@@ -6818,13 +6764,11 @@ def member_register():
             return jsonify({'error': '此帳號資訊已被使用，請直接登入。'}), 400
         return jsonify({'error': '註冊失敗，請稍後再試。'}), 500
 
-    # ── 自動發放入會禮優惠券（WELCOME100）──
+    # ── 入會禮（金額依後台「會員等級設定」）──
     try:
-        _join_coupon = Coupon.query.filter_by(code='WELCOME100', is_active=True).first()
-        if _join_coupon:
-            db.session.add(MemberCoupon(member_id=m.id, coupon_id=_join_coupon.id))
-            db.session.commit()
+        grant_join(m)
     except Exception as _jce:
+        db.session.rollback()
         print(f'[register] 入會禮發放失敗：{_jce}')
 
     # 寄送驗證信
@@ -6965,8 +6909,10 @@ def member_me():
         return jsonify({'error': '未登入'}), 401
     d = m.to_dict()
     try:
-        d['tier'] = _calc_member_tier(m)
-    except Exception:
+        d['membership'] = membership_dict(m)
+        d['tier'] = d['membership']['tier']
+    except Exception as e:
+        print(f'[member_me] {type(e).__name__}: {e}')
         d['tier'] = 'white'
     return jsonify(d)
 
@@ -6992,6 +6938,7 @@ def _purge_member(m):
     """刪除會員前先清掉關聯資料（點數明細、會員優惠券、兌換紀錄），避免外鍵錯誤。"""
     PointTransaction.query.filter_by(member_id=m.id).delete(synchronize_session=False)
     MemberCoupon.query.filter_by(member_id=m.id).delete(synchronize_session=False)
+    on_member_purge(m)
     RedemptionRecord.query.filter_by(member_id=m.id).delete(synchronize_session=False)
     db.session.delete(m)
 
@@ -7449,12 +7396,17 @@ def member_get_coupons():
     m = _get_current_member()
     if not m: return jsonify({'error': '請先登入'}), 401
     if not member_module_enabled(m, 'coupons'): return jsonify({'error': '此功能尚未開放'}), 403
+    try:
+        grant_birthday(m)   # 剛填好生日的會員不用等到隔天排程
+    except Exception as e:
+        db.session.rollback()
+        print(f'[birthday] {type(e).__name__}: {e}')
     mcs = MemberCoupon.query.filter_by(member_id=m.id).order_by(MemberCoupon.created_at.desc()).all()
     result = []
     for mc in mcs:
         c = Coupon.query.get(mc.coupon_id)
         if not c: continue
-        result.append({**c.to_dict(), 'is_used': mc.is_used,
+        result.append({**c.to_dict(), 'end_date': coupon_end(c, mc), 'is_used': bool(mc.is_used),
                        'used_at': mc.used_at.strftime('%Y-%m-%d') if mc.used_at else '',
                        'claimed_at': mc.created_at.strftime('%Y-%m-%d') if mc.created_at else ''})
     return jsonify(result)
@@ -7466,58 +7418,10 @@ def coupon_validate():
     amount = float(request.args.get('amount', 0) or 0)
     if not code:
         return jsonify({'valid': False, 'error': '請輸入優惠碼'}), 400
-    c = Coupon.query.filter_by(code=code, is_active=True).first()
-    if not c:
-        return jsonify({'valid': False, 'error': '優惠碼不存在或已停用'}), 404
-    today = tw_now().strftime('%Y-%m-%d')
-    if c.start_date and today < c.start_date:
-        return jsonify({'valid': False, 'error': f'優惠券 {c.start_date} 才開始'}), 400
-    if c.end_date and today > c.end_date:
-        return jsonify({'valid': False, 'error': '優惠券已過期'}), 400
-    if c.max_uses and c.used_count >= c.max_uses:
-        return jsonify({'valid': False, 'error': '優惠券已達使用上限'}), 400
-    # 登入會員：確認是否已領取、是否已用過
-    mid = session.get('member_id')
-    member = Member.query.get(mid) if mid else None
-    if mid:
-        mc = MemberCoupon.query.filter_by(member_id=mid, coupon_id=c.id).first()
-        if mc and mc.is_used:
-            return jsonify({'valid': False, 'error': '您已使用過此優惠券'}), 400
-    # 會員等級限制（與訂單建立時的檢查一致）
-    if c.min_tier:
-        _tier = _calc_member_tier(member) if member else 'white'
-        _need = norm_tier(c.min_tier)
-        if TIER_ORDER.get(_tier, 0) < TIER_ORDER.get(_need, 0):
-            _label = TIER_LABELS.get(_need, _need)
-            return jsonify({'valid': False, 'error': f'此優惠券限{_label}以上會員使用'}), 400
-    # 首次預約限定
-    if c.first_booking_only and member:
-        _conds = []
-        if member.phone: _conds.append(Booking.customer_phone == member.phone)
-        if member.email: _conds.append(Booking.customer_email == member.email)
-        if _conds:
-            from sqlalchemy import or_ as _or
-            _existing = Booking.query.filter(_or(*_conds)).filter(
-                Booking.status != 'cancelled').count()
-            if _existing > 0:
-                return jsonify({'valid': False, 'error': '此優惠券僅限首次預約使用'}), 400
-    # 限定會議室
-    _room_id = request.args.get('room_id', '').strip()
-    if c.room_ids and _room_id:
-        _allowed = [r.strip() for r in c.room_ids.split(',') if r.strip()]
-        if _room_id not in _allowed:
-            return jsonify({'valid': False, 'error': '此優惠券不適用於所選會議室'}), 400
-    # 限定使用時段
-    _start_t = request.args.get('start_time', '').strip()
-    if c.valid_time_from and c.valid_time_to and _start_t:
-        if not (c.valid_time_from <= _start_t <= c.valid_time_to):
-            return jsonify({'valid': False,
-                            'error': f'此優惠券僅限 {c.valid_time_from}–{c.valid_time_to} 時段使用'}), 400
-    # 最低消費驗證
-    if c.min_spend and amount > 0 and amount < c.min_spend:
-        return jsonify({'valid': False,
-                        'error': f'此優惠券需單筆消費滿 NT${int(c.min_spend)} 才可使用',
-                        'min_spend': c.min_spend}), 400
+    c, _, err = check_coupon(code, _get_current_member(), amount, request.args.get('room_id', '').strip(),
+                             request.args.get('start_time', '').strip())
+    if err:
+        return jsonify({'valid': False, 'error': err}), 400 if c else 404
     # 計算折扣
     if c.discount_type == 'percent':
         discount = round(amount * (c.discount_value / 100)) if amount > 0 else 0
@@ -7544,6 +7448,7 @@ def member_claim_coupon():
     c = Coupon.query.filter_by(code=code, is_active=True).first()
     if not c: return jsonify({'error': '優惠碼不存在或已停用'}), 404
     today = tw_now().strftime('%Y-%m-%d')
+    if c.issue_only: return jsonify({'error': '此優惠券僅限獲贈的會員使用'}), 400
     if c.start_date and today < c.start_date: return jsonify({'error': '優惠券尚未開始'}), 400
     if c.end_date and today > c.end_date: return jsonify({'error': '優惠券已過期'}), 400
     if MemberCoupon.query.filter_by(member_id=m.id, coupon_id=c.id).first():
@@ -7561,6 +7466,7 @@ def member_get_points():
     txs = PointTransaction.query.filter_by(member_id=m.id).order_by(PointTransaction.created_at.desc()).limit(100).all()
     return jsonify({
         'balance': m.points or 0,
+        'expiring': expiring_points(m),
         'transactions': [{'id': t.id, 'type': t.type, 'points': t.points,
                           'amount': t.amount or 0,
                           'booking_id': t.booking_id,
@@ -7814,7 +7720,9 @@ _TIER_NUMBERS = {
     'tier_black_validity_years':   '2',
     'tier_white_inactive_years':   '5',
     'tier_store_discount':         '85',
+    'tier_weekly_discount':        '',      # 週一/三/五折扣（90＝9折）；留空＝不提供，條款也不顯示
     'tier_weekly_discount_min':    '777',
+    'tier_bday_lottery_winners':   '1',     # 每月抽出幾名；0＝不舉辦
     'tier_movie_ticket_price':     '250',
     'tier_movie_ticket_limit':     '4',
     'tier_points_expiry_months':   '24',
@@ -7842,6 +7750,7 @@ def _get_all_tier_settings():
     out = {k.replace('tier_', '', 1): SiteContent.get(k) or v for k, v in _TIER_DEFAULTS.items()}
     if out['join_desc'] == _OLD_JOIN_DESC:   # 舊版預設文字提到已不存在的銀卡／金卡／白金
         out['join_desc'] = _TIER_DEFAULTS['tier_join_desc']
+    out['points_per_amount'] = SiteContent.get('points_per_amount') or '10'   # 條款顯示用；在「掃碼累點」設定
     return out
 
 
@@ -7849,6 +7758,10 @@ def _validate_tier_settings(d):
     for key in _TIER_NUMBERS:
         k = key.replace('tier_', '', 1)
         if (_e := _num(d, k, 0, 1e9, k)): return _e
+    for k, lo, hi, name in (('weekly_discount', 1, 99, '週一/三/五折扣'), ('store_discount', 1, 100, '門市生日折扣'), ('bday_lottery_winners', 0, 1000, '抽獎名額'),
+                            ('points_expiry_months', 0, 1200, '點數有效月數'), ('green_validity_years', 0, 100, '綠卡年限'),
+                            ('black_validity_years', 0, 100, '黑卡年限'), ('white_inactive_years', 0, 100, '白卡閒置年數')):
+        if (_e := _num(d, k, lo, hi, name, integer=True)): return _e
     cur = _get_all_tier_settings()
     green, black = (float(d.get(k) or (_TIER_DEFAULTS[f'tier_{k}'] if k in d else cur[k])) for k in ('green_threshold', 'black_threshold'))
     if green <= 0 or black <= green:
@@ -7857,33 +7770,9 @@ def _validate_tier_settings(d):
 
 
 def _calc_member_tier(member, ts=None):
-    """依累計消費金額計算會員等級（white/green/black），與前台會員卡的算法一致。
-    來源：①已確認／已完成的預約金額 ②掃碼累點的 amount 欄位。
-    """
-    ts = ts or _get_all_tier_settings()
+    """會員目前等級（white/green/black），含會籍年限；計算方式見 features/benefits.py。"""
+    return membership(member, ts)['tier']
 
-    from sqlalchemy import or_
-    booking_total = 0
-    cond = []
-    if member.phone: cond.append(Booking.customer_phone == member.phone)
-    if member.email: cond.append(Booking.customer_email == member.email)
-    if cond:
-        booking_total = db.session.query(func.sum(Booking.total_price)).filter(
-            or_(*cond), Booking.status.in_(['confirmed', 'completed'])
-        ).scalar() or 0
-
-    # ② 掃碼累點消費（amount > 0 表示有記錄消費金額）
-    scan_total = db.session.query(func.sum(PointTransaction.amount)).filter(
-        PointTransaction.member_id == member.id,
-        PointTransaction.type == 'earn',
-        PointTransaction.amount > 0,
-        PointTransaction.booking_id == None  # noqa: E711 只取掃碼，排除預約
-    ).scalar() or 0
-
-    total = booking_total + scan_total
-    if total >= float(ts['black_threshold']): return 'black'
-    if total >= float(ts['green_threshold']): return 'green'
-    return 'white'
 
 def _get_tier_pts_rate(tier):
     """取得該等級的點數倍率。"""
@@ -7985,6 +7874,7 @@ def scan_lookup_member():
         'points': m.points or 0,
         'member_number': str(m.id).zfill(10),
         'created_at': m.created_at.strftime('%Y-%m-%d') if m.created_at else '',
+        'store_coupons': store_coupons(m),
     })
 
 
@@ -8112,12 +8002,12 @@ def redeem_item():
     item_id = d.get('item_id')
     if not item_id:
         return jsonify({'error': '缺少商品 ID'}), 400
-    item = RedemptionItem.query.get(item_id)
+    m = Member.query.filter_by(id=mid).with_for_update().populate_existing().first()   # 同時送出多次時依序處理，避免超扣點數／超賣
+    item = RedemptionItem.query.filter_by(id=item_id).with_for_update().populate_existing().first()
     if not item or not item.is_active:
         return jsonify({'error': '商品不存在或已下架'}), 404
     if item.stock == 0:
         return jsonify({'error': '商品已售完'}), 400
-    m = Member.query.get(mid)
     if not m:
         return jsonify({'error': '會員不存在'}), 404
     if (m.points or 0) < item.points_cost:

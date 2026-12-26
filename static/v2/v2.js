@@ -226,12 +226,13 @@ async function updateSummary() {
   S.quote = null;
   if (!ids.length) { $('s-price').textContent = money(0); $('s-applied').innerHTML = ''; return; }
   const seq = ++_quoteSeq;
-  const { ok, data } = await getJSON(`/api/rooms/${S.roomId}/block-quote?blocks=${encodeURIComponent(ids.join(','))}`);
+  const { ok, data } = await getJSON(`/api/rooms/${S.roomId}/block-quote?date=${S.date || ''}&blocks=${encodeURIComponent(ids.join(','))}`);
   if (seq !== _quoteSeq || !ok) return;
   S.quote = data;
-  $('s-price').textContent = money(data.price);
+  $('s-price').textContent = money(data.total ?? data.price);
   const single = ids.reduce((s, id) => s + Number(bm[id].price || 0), 0);
   $('s-applied').innerHTML = `<div><span>${esc((data.applied || []).join('＋'))}</span>${single > data.price ? `<span>省 ${money(single - data.price)}</span>` : ''}</div>`;
+  if (data.discount) $('s-applied').innerHTML += `<div><span>${esc(data.discount_label)}</span><span>省 ${money(data.discount)}</span></div>`;
 }
 
 function fillContact() {

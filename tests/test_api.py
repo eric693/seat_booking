@@ -84,7 +84,7 @@ import re
 _tk = re.findall(r"'(\w+)'", _dash[_dash.index('const _TIER_KEYS'):].split('];')[0])
 TS = f'{B}/admin/api/tier-settings'; ts = j(A.get(TS)); _orig = dict(ts)
 ok('等級', f'後台 {len(_tk)} 個等級欄位後端全部認得', len(_tk) > 40 and not set(_tk) - set(ts), set(_tk) - set(ts))
-_new = {k: ('7' if str(ts[k]).replace('.', '').isdigit() else f'QA-{k}') for k in _tk}; _new.update(green_threshold='100', black_threshold='1000')
+_new = {k: ('7' if str(ts[k]).replace('.', '').isdigit() else f'QA-{k}') for k in _tk}; _new.update(green_threshold='100', black_threshold='1000', weekly_discount='90')
 r = A.post(TS, json=_new); _back = j(A.get(TS))
 ok('等級', '每個欄位都真的存得進去', r.ok and all(_back[k] == v for k, v in _new.items()), [k for k in _new if _back.get(k) != _new[k]])
 ok('等級', '防呆：黑卡門檻要大於綠卡、數值不可為文字', A.post(TS, json={'black_threshold': '50'}).status_code == 400 and A.post(TS, json={'pts_rate_green': 'abc'}).status_code == 400)
@@ -522,6 +522,126 @@ au = j(A.get(f'{B}/admin/api/audit-logs?q=優惠券'))
 ok('操作紀錄', '後台新增優惠券有記錄', au.get('total', 0) >= 1, au)
 au2 = j(A.get(f'{B}/admin/api/audit-logs?user=admin&q=會員'))
 ok('操作紀錄', '密碼內容已遮蔽', all('pw123456' not in l['detail'] for l in au2.get('logs', [])))
+
+# ── 訂單編號 ──
+def _abk(i, h=9): return A.post(f'{B}/admin/api/bookings', json={'room_id': rid, 'date': tw_date(200 + i), 'start_time': f'{h:02d}:00', 'end_time': f'{h + 1:02d}:00', 'name': '編號', 'phone': '0955000444'})
+_b3 = [_abk(i) for i in range(3)]; _first = int(psql("select min(id) from bookings where customer_phone='0955000444'"))
+A.delete(f'{B}/admin/api/bookings/{_first}'); r = _abk(3)
+ok('訂單編號', '刪除當天較早的預約後，仍可繼續預約', all(x.ok for x in _b3) and r.ok, r.text[:200])
+with ThreadPoolExecutor(12) as ex: _rn = [x.status_code for x in ex.map(lambda i: _abk(10 + i), range(12))]
+ok('訂單編號', '12 筆不同日期同時預約全部成功、編號不重複', all(c in (200, 201) for c in _rn), _rn)
+psql("delete from bookings where customer_phone='0955000444'")
+
+# ── 會員權益（條款寫的都要做到）──
+_bt0 = j(A.get(TS)); _today = datetime.now(timezone.utc) + timedelta(hours=8)
+def cron(t='member-daily'): return j(requests.post(f'{B}/internal/cron/{t}', headers={'X-Cron-Token': open(os.environ['CRON_TOKEN_FILE']).read().strip()}))
+def tset(**k): return A.post(TS, json={**_bt0, **k})
+def newm(tag, phone, bday=''):
+    c = requests.Session(); c.post(f'{B}/api/members/register', json={'name': f'權益{tag}', 'email': f'ben{tag}@x.tw'.lower(), 'phone': phone, 'password': 'pw123456', 'privacy_agree': True})
+    psql(f"update members set is_verified_email=true, birthday='{bday}' where phone='{phone}'")
+    c.post(f'{B}/api/members/login', json={'account': f'ben{tag}@x.tw'.lower(), 'password': 'pw123456'})
+    return c, int(psql(f"select id from members where phone='{phone}'"))
+def cps(c): return j(c.get(f'{B}/api/member/coupons'))
+def me(c): return j(c.get(f'{B}/api/members/me')).get('membership', {})
+def pay(m, amt, ago, bid='null'): psql(f"insert into point_transactions(member_id,type,points,amount,description,booking_id,created_at) values({m},'earn',0,{amt},'QA',{bid},now()+interval '8 hour'-interval '{ago}')")
+ok('權益', '每日排程需要密碼', requests.post(f'{B}/internal/cron/member-daily').status_code == 403)
+A.post(f'{B}/admin/api/site-content', json={'points_per_amount': '10', 'auto_confirm': '0', 'booking_max_days_ahead': '0'}); _bt0 = j(A.get(TS))
+tset(weekly_discount='')
+_mon = next(d for d in (tw_date(i) for i in range(50, 60)) if datetime.strptime(d, '%Y-%m-%d').weekday() == 0); _tue = (datetime.strptime(_mon, '%Y-%m-%d') + timedelta(days=1)).strftime('%Y-%m-%d')
+_tm1 = _today.strftime('%m'); W, wid = newm('W', '0922000001')
+jc = cps(W)
+ok('入會禮', '金額與門檻同條款設定，且只發一張', len(jc) == 1 and jc[0]['discount_value'] == float(_bt0['join_coupon_amount']) and jc[0]['min_spend'] == float(_bt0['join_coupon_min']) and not jc[0]['end_date'], jc)
+ok('入會禮', '沒獲贈的會員輸入代碼也不能用', not j(M.get(f'{B}/api/coupon/validate?code={jc[0]["code"]}&amount=5000')).get('valid') and M.post(f'{B}/api/member/coupons/claim', json={'code': jc[0]['code']}).status_code == 400)
+ok('入會禮', '新會員不能再重複領舊的 WELCOME100', W.post(f'{B}/api/member/coupons/claim', json={'code': 'WELCOME100'}).status_code == 400)
+def pv(c, amt, d, cp=''): return j(c.get(f'{B}/api/price-preview?amounts={amt}&date={d}&coupon={cp}&room_id={rid}'))
+ok('週一三五', '沒設定折扣時不打折', pv(W, 1000, _mon)['total'] == 1000)
+ok('週一三五', '防呆：折扣只能 1–99', tset(weekly_discount='150').status_code == 400)
+tset(weekly_discount='90', weekly_discount_min='777')
+ok('週一三五', '滿額週一 9 折；未滿額、週二原價', (pv(W, 1000, _mon)['total'], pv(W, 700, _mon)['total'], pv(W, 1000, _tue)['total']) == (900, 700, 1000), pv(W, 1000, _mon))
+ok('週一三五', '拆單逐筆計算、券只折一次', pv(W, '1000,700', _mon, jc[0]['code'])['total'] == 900 + 700 - int(jc[0]['discount_value']), pv(W, '1000,700', _mon, jc[0]['code']))
+psql(f"update rooms set hourly_rate=1000,allow_hourly=true,time_config=null where id={rid}"); psql("delete from blocked_slots")
+def bk(c, d, s, e, **k): return c.post(f'{B}/api/book', json={'room_id': rid, 'date': d, 'start_time': s, 'end_time': e, 'name': '權益', 'phone': '0922000001', 'email': 'benw@x.tw', **k})
+r = bk(W, _mon, '09:00', '10:00', coupon_code=jc[0]['code']); b = j(r).get('booking', {})
+ok('週一三五', '實際訂單與試算金額一致（可疊加優惠券）', r.status_code == 201 and b['total_price'] == pv(W, 1000, _mon)['total'] - int(jc[0]['discount_value']) and '週一/三/五' in b['coupon_code'], r.text)
+ok('入會禮', '用過就不能再用', bk(W, _tue, '09:00', '10:00', coupon_code=jc[0]['code']).status_code == 400 and cps(W)[0]['is_used'])
+W.post(f'{B}/api/bookings/{b["id"]}/cancel', json={})
+ok('入會禮', '取消預約後退還', not cps(W)[0]['is_used'], cps(W))
+_u0 = psql(f"select used_count from coupons where code='{jc[0]['code']}'")
+with ThreadPoolExecutor(6) as ex: _rs = list(ex.map(lambda i: bk(W, tw_date(61 + i), '09:00', '10:00', coupon_code=jc[0]['code']).status_code, range(6)))
+ok('優惠券', '同一張券同時送 6 筆：只有 1 筆成功', _rs.count(201) == 1 and set(_rs) == {201, 400} and int(psql(f"select used_count from coupons where code='{jc[0]['code']}'")) == int(_u0) + 1, _rs)
+psql(f"update members set vip_discount=80 where id={wid}")
+ok('週一三五', '有鼎極卡時擇優不重複打折', pv(W, 1000, _mon)['total'] == 800 and 'VIP' in pv(W, 1000, _mon)['auto_label'])
+psql(f"update members set vip_discount=0 where id={wid}"); psql("delete from bookings where customer_phone='0922000001'")
+psql(f"update rooms set allow_block=true where id={rid}"); _lu = line_sender('Uqaben'); _lu('你好'); _lr = {}
+_bc = j(requests.get(f'{B}/api/rooms/{rid}/blocks?date={_mon}'))['blocks'][0]
+for _nm_, _ex in (('小時制', {'start_time': '19:00', 'end_time': '20:00'}), ('時段制', {'blocks': [_bc['id']], 'start_time': _bc['start'], 'end_time': _bc['end']})):
+    _js = json.dumps({'step': 'confirm', 'last_step_at': (datetime.now(timezone.utc) + timedelta(hours=8)).replace(tzinfo=None).isoformat(), 'room_id': rid, 'room_name': 'QA', 'date': _mon, 'hourly_rate': 1000, 'name': '權益', 'phone': '0922000001', 'email': 'benw@x.tw', **_ex})
+    psql("delete from bookings where customer_phone='0922000001'"); psql(f"update line_users set booking_session='{_js}' where line_user_id='Uqaben'"); _lu('確認送出預約')
+    _lr[_nm_] = psql("select original_price||'/'||total_price||'/'||coupon_code from bookings where customer_phone='0922000001'")
+_want = float(_bc['price']); _bw = f"{int(_want)}/{int(_want - round(_want * 0.1)) if _want >= 777 else int(_want)}/"
+ok('週一三五', 'LINE 下單也套用同樣折扣', _lr['小時制'].startswith('1000/900/週一') and _lr['時段制'].startswith(_bw), (_lr, _bw))
+psql("delete from bookings where customer_phone='0922000001'")
+q = j(requests.get(f'{B}/api/rooms/{rid}/block-quote?blocks=&date={_mon}')); ok('週一三五', '時段報價含折扣欄位', {'price', 'total', 'discount', 'discount_label'} <= set(q), q)
+
+G_, gid_ = newm('G', '0922000002', f'1990-{_tm1}-15')
+pay(gid_, float(_bt0['green_threshold']), '1 day')
+ok('會籍', '達門檻升綠卡，有效期 2 年', me(G_).get('tier') == 'green' and me(G_)['expires'][:4] == str((_today - timedelta(days=1)).year + int(float(_bt0['green_validity_years']))), me(G_))
+gc = [c for c in cps(G_) if 'JOIN' not in c['code']]; on = [c for c in gc if not c['store_only']]; st = [c for c in gc if c['store_only']]
+ok('生日禮', '綠卡：線上券金額正確＋門市券 2 張，限生日當月', len(on) == 1 and on[0]['discount_value'] == float(_bt0['bday_green_amount']) and on[0]['min_spend'] == float(_bt0['bday_green_min']) and len(st) == 2 and on[0]['start_date'][:7] == on[0]['end_date'][:7] == _today.strftime('%Y-%m'), gc)
+cps(G_); cron(); ok('生日禮', '重複執行、重新整理都不會多發', len(cps(G_)) == 4, len(cps(G_)))
+G_.patch(f'{B}/api/members/profile', json={'birthday': f'1991-{_tm1}-20'}); ok('生日禮', '改生日也不會重複領', len(cps(G_)) == 4)
+ok('生日禮', '白卡只有線上券、沒有門市券', (lambda c: [x['discount_value'] for x in cps(c) if 'JOIN' not in x['code']] == [float(_bt0['bday_white_amount'])])(newm('B', '0922000003', f'1980-{_tm1}-01')[0]))
+_om = '01' if _tm1 != '01' else '02'; ok('生日禮', '不是生日月份不會發', len(cps(newm('N', '0922000004', f'1980-{_om}-01')[0])) == 1)
+ok('門市券', '不能線上折抵', '門市' in j(G_.get(f'{B}/api/coupon/validate?code={st[0]["code"]}&amount=5000')).get('error', ''))
+_sc = j(A.get(f'{B}/admin/api/scan/member?code={gid_}')).get('store_coupons', []); UC = f'{B}/admin/api/scan/use-coupon'
+r1_, r2_ = A.post(UC, json={'id': _sc[0]['id']}), A.post(UC, json={'id': _sc[0]['id']})
+ok('門市券', '店員核銷一張剩一張，同一張不能再核銷', len(_sc) == 2 and r1_.ok and len(j(r1_)['store_coupons']) == 1 and r2_.status_code == 400, (r1_.text, r2_.text))
+_onid = psql(f"select mc.id from member_coupons mc join coupons c on c.id=mc.coupon_id where mc.member_id={gid_} and not c.store_only limit 1")
+ok('門市券', '線上券不能在門市核銷；沒登入不能核銷', A.post(UC, json={'id': int(_onid)}).status_code == 400 and requests.post(UC, json={'id': 1}).status_code == 401)
+
+_g, _k = float(_bt0['green_threshold']), float(_bt0['black_threshold'])
+def tier_of(*pays):
+    psql(f"delete from point_transactions where member_id={wid}"); psql(f"update members set created_at=now()-interval '20 year' where id={wid}")
+    for amt, ago in pays: pay(wid, amt, ago)
+    return me(W).get('tier')
+ok('會籍', '綠卡滿 2 年沒續卡 → 白卡', tier_of((_g, '25 month')) == 'white', me(W))
+ok('會籍', '綠卡期間再累積滿額 → 續卡', tier_of((_g, '25 month'), (_g, '12 month')) == 'green', me(W))
+ok('會籍', '綠卡期間累計達黑卡門檻 → 黑卡', tier_of((_g, '20 month'), (_k - _g, '2 month')) == 'black', me(W))
+ok('會籍', '黑卡到期：滿額續黑卡、滿綠卡門檻轉綠卡、都沒有轉白卡', (tier_of((_k, '25 month'), (_k, '3 month')), tier_of((_k, '25 month'), (_g, '3 month')), tier_of((_k, '25 month'))) == ('black', 'green', 'white'))
+ok('會籍', '年限設 0＝永久有效', tset(green_validity_years='0').ok and tier_of((_g, '15 year')) == 'green'); tset()
+def pts(): return int(psql(f'select points from members where id={wid}'))
+tier_of((100, '61 month')); psql(f"insert into point_transactions(member_id,type,points,created_at) values({wid},'adjust',30,now()-interval '1 month')"); psql(f'update members set points=30 where id={wid}')
+_n0 = len([c for c in cps(W)]); cron(); _cu = [c for c in cps(W) if not c['is_used']]
+ok('會籍', '白卡 5 年沒消費 → 點數歸零、優惠券失效、帳號仍可登入', pts() == 0 and len(cps(W)) == _n0 and all(c['end_date'] and c['end_date'] < _today.strftime('%Y-%m-%d') for c in _cu) and W.get(f'{B}/api/members/me').ok, (pts(), _cu))
+_e0 = psql(f"select count(*) from member_benefits where member_id={wid} and kind='white_end'"); cron(); ok('會籍', '終止只會執行一次', _e0 == '1' == psql(f"select count(*) from member_benefits where member_id={wid} and kind='white_end'"))
+
+def setpts(rows, bal):
+    psql(f"delete from point_transactions where member_id={wid}"); psql(f"delete from member_benefits where member_id={wid}"); psql(f"update members set points={bal}, created_at=now()-interval '1 year' where id={wid}")
+    for t, p, ago in rows: psql(f"insert into point_transactions(member_id,type,points,created_at) values({wid},'{t}',{p},now()+interval '8 hour'-interval '{ago}')")
+tset(points_expiry_months='24')
+setpts([('earn', 100, '25 month'), ('earn', 50, '3 month'), ('spend', -30, '2 month')], 120); _ex = j(W.get(f'{B}/api/member/points'))['expiring']; cron()
+ok('點數到期', '只扣到期且沒用完的（100−30＝70），新的 50 點保留', pts() == 50 and psql(f"select points from point_transactions where member_id={wid} and type='expire'") == '-70', pts())
+cron(); ok('點數到期', '重複執行不會多扣，明細合計等於餘額', pts() == 50 == int(psql(f"select sum(points) from point_transactions where member_id={wid}")))
+ok('點數到期', '會員中心顯示各年到期點數', sum(_ex.values()) == 120 and sum(j(W.get(f'{B}/api/member/points'))['expiring'].values()) == 50, _ex)
+tset(points_expiry_months='0'); setpts([('earn', 100, '99 month')], 100); cron(); ok('點數到期', '設 0＝永久有效', pts() == 100 and j(W.get(f'{B}/api/member/points'))['expiring'] is None); tset()
+
+_pm = (_today.replace(day=1) - timedelta(days=1)); _pp = _pm.strftime('%Y-%m'); psql('delete from bday_draws'); L_ = []
+for i in range(3):
+    c, x = newm(f'L{i}', f'092200001{i}', f'1985-{_pm:%m}-10'); L_.append((c, x))
+    if i < 2: psql(f"insert into point_transactions(member_id,type,points,amount,created_at) values({x},'earn',1,100,'{_pp}-15')")
+r = cron(); _w = json.loads(psql(f"select winners from bday_draws where period='{_pp}'") or '[]'); _ids = {x for _, x in L_[:2]}
+_others = int(psql(f"select entrants from bday_draws where period='{_pp}'")) - 2
+ok('生日抽獎', '只有生日當月有消費的白卡會員參加，抽出 1 名', r.get('winners') == 1 == len(_w) and _others >= 0 and _w[0]['id'] != L_[2][1], (r, _w))
+_wc = next((c for c, x in L_ if x == _w[0]['id']), None)
+ok('生日抽獎', '得獎者升綠卡、沒得獎的維持白卡', _others > 0 or (me(_wc)['tier'] == 'green' and [me(c)['tier'] for c, x in L_ if x != _w[0]['id']] == ['white'] * 2))
+cron(); ok('生日抽獎', '每月只抽一次', json.loads(psql(f"select winners from bday_draws where period='{_pp}'")) == _w)
+_bs = j(A.get(f'{B}/admin/api/benefits')); ok('生日抽獎', '後台看得到得獎名單', _bs['draws'][0]['winners'] == [_w[0]['name']], _bs)
+ok('權益', '排程沒有錯誤', cron().get('errors') == 0)
+psql(f"insert into redemption_items(name,points_cost,stock,is_active) values('QA搶兌',60,5,true)"); _ri = int(psql("select id from redemption_items where name='QA搶兌'")); psql(f"update members set points=100 where id={wid}")
+with ThreadPoolExecutor(6) as ex: _rr = list(ex.map(lambda i: W.post(f'{B}/api/redemption/redeem', json={'item_id': _ri}).status_code, range(6)))
+ok('兌換', '100 點同時兌換 60 點商品 6 次：只成功 1 次', _rr.count(200) == 1 and pts() == 40 and psql(f'select stock from redemption_items where id={_ri}') == '4', (_rr, pts()))
+ok('權益', '有權益紀錄的會員可刪除', A.delete(f'{B}/admin/api/members/{gid_}?force=1').ok and A.delete(f'{B}/admin/api/members/{_w[0]["id"]}?force=1').ok)
+A.post(TS, json=_bt0)
 
 # ── 即時同步 ──
 def _sync(c=A, u='/admin/api/sync'):

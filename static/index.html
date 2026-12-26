@@ -2655,7 +2655,7 @@ body:not(.ma-on) .footer-cols { grid-template-columns: repeat(auto-fit, minmax(1
           <div class="sum-val empty" id="sum-name">請填寫</div>
         </div>
         <div class="sum-row" id="sum-vip-discount-row" style="display:none;">
-          <div class="sum-lbl" style="color:#b8860b;">🃏 鼎極卡折扣</div>
+          <div class="sum-lbl" style="color:#b8860b;" id="sum-vip-discount-lbl">會員折扣</div>
           <div class="sum-val" id="sum-vip-discount" style="color:#b8860b;font-weight:700;">-NT$ 0</div>
         </div>
         <div class="sum-row" id="sum-discount-row" style="display:none;">
@@ -3206,7 +3206,7 @@ body:not(.ma-on) .footer-cols { grid-template-columns: repeat(auto-fit, minmax(1
           <div>1. 在收銀台出示此條碼給服務人員</div>
           <div>2. 服務人員掃描後輸入消費金額</div>
           <div>3. 每消費 <strong>NT$<span class="mc-pts-rate-text">10</span></strong> 自動累積 <strong>1 點</strong></div>
-          <div>4. 點數可於結帳時折抵消費</div>
+          <div>4. 點數可於會員中心兌換商品</div>
         </div>
       </div>
       <!-- 手機條碼載具 -->
@@ -3249,6 +3249,12 @@ body:not(.ma-on) .footer-cols { grid-template-columns: repeat(auto-fit, minmax(1
           ※ 輸入活動序號或通關密語即可領取。
         </div>
       </div>
+      <!-- 尚未填生日：填了才能領生日禮 -->
+      <div id="mc-bday-box" style="display:none;align-items:center;gap:8px;flex-wrap:wrap;background:var(--gold-light);border-radius:10px;padding:12px 14px;margin-bottom:14px;font-size:13px;">
+        <span style="flex:1;min-width:150px;">填寫生日，生日當月自動送您生日禮</span>
+        <input class="finput" type="date" id="mc-bday-input" style="width:150px;font-size:13px;">
+        <button class="coupon-use-btn" onclick="saveBirthday()">儲存</button>
+      </div>
       <!-- 狀態 tabs -->
       <div class="coupon-status-tabs">
         <div class="coupon-status-tab active" id="ctab-active" onclick="switchCouponTab('active')">可使用</div>
@@ -3277,17 +3283,6 @@ body:not(.ma-on) .footer-cols { grid-template-columns: repeat(auto-fit, minmax(1
           <div class="pts-big-unit">點</div>
         </div>
         <div class="pts-expiry" id="mc-pts-expiry">—</div>
-        <div class="pts-divider"></div>
-        <div class="pts-cash-row">
-          <div class="pts-cash-label">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 8v4l3 3"/></svg>
-            可折抵金額
-          </div>
-          <div style="display:flex;align-items:baseline;gap:2px;">
-            <div class="pts-cash-val" id="mc-pts-cash">0</div>
-            <div class="pts-cash-unit">元</div>
-          </div>
-        </div>
       </div>
       <!-- 動作按鈕 -->
       <div class="pts-action-row">
@@ -4710,6 +4705,7 @@ function updatePrice() {
   } else {
     document.getElementById('sum-dur').textContent = '—';
     document.getElementById('sum-price').textContent = 'NT$ 0';
+    _setBookingOriginalPrice(0);
   }
 }
 
@@ -4916,6 +4912,7 @@ async function submitBooking() {
     } else {
       const results = [];
       const errors  = [];
+      const amts = _orderAmounts(), topIdx = amts.indexOf(Math.max(...amts));
       for (let i = 0; i < segs.length; i++) {
         btn.innerHTML = `<span class="btn-spinner"></span> 預約中 (${i+1}/${segs.length})...`;
         const seg = segs[i];
@@ -4926,6 +4923,7 @@ async function submitBooking() {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               ...commonPayload,
+              coupon_code: i === topIdx ? commonPayload.coupon_code : '',   // 一張券只能用一次
               start_time: seg.start,
               end_time: seg.end,
               segments: [seg],
@@ -6067,6 +6065,12 @@ function _renderTierTerms(s) {
   const bwA = s.bday_white_amount || '50'; const bwM = s.bday_white_min || '499';
   const bgA = s.bday_green_amount || '100'; const bgM = s.bday_green_min || '1,000';
   const bbA = s.bday_black_amount || '150'; const bbM = s.bday_black_min || '1,500';
+  const wDisc = Number(s.weekly_discount) || 0;   // 90＝9折；未設定則不顯示這項優惠
+  const wDiscTxt = `${wDisc % 10 === 0 ? wDisc / 10 : wDisc}折`;
+  const weeklyLi = c => wDisc ? `<li class="tier-bitem">${_dot(c)}<span>每週一/三/五使用空間，單筆消費滿 NT$${wMin}（含）以上享 <strong>${wDiscTxt}</strong>（不與鼎極卡折扣併用，擇優計算）。</span></li>` : '';
+  const lotN = Number(s.bday_lottery_winners) || 0;
+  const per = Number(s.points_per_amount) || 10;
+  const expM = Number(s.points_expiry_months) || 0;
   const prW = s.pts_rate_white || '1';
   const prG = s.pts_rate_green || '1.5';
   const prB = s.pts_rate_black || '2';
@@ -6118,12 +6122,12 @@ function _renderTierTerms(s) {
             <td class="tier-val">$${bgA}<br><small style="font-weight:400;color:var(--ink-60);">(滿$${bgM}可抵)</small></td>
             <td class="tier-val">$${bbA}<br><small style="font-weight:400;color:var(--ink-60);">(滿$${bbM}可抵)</small></td>
           </tr>
-          <tr><td>${tblRowBdayLottery}</td><td>${_check()}</td><td>${_dash()}</td><td>${_dash()}</td></tr>
+          ${lotN ? `<tr><td>${tblRowBdayLottery}</td><td>${_check()}</td><td>${_dash()}</td><td>${_dash()}</td></tr>` : ''}
           <tr><td>門市${sd}折優惠券（2張）</td><td>${_dash()}</td><td>${_check()}</td><td>${_check()}</td></tr>
-          <tr class="tier-group-row"><td colspan="4">${tblSecChannel}</td></tr>
-          <tr><td>週一/三/五 滿$${wMin}享折起優惠</td><td>${_check()}</td><td>${_check()}</td><td>${_check()}</td></tr>
+          ${wDisc ? `<tr class="tier-group-row"><td colspan="4">${tblSecChannel}</td></tr>
+          <tr><td>週一/三/五 滿$${wMin}享${wDiscTxt}</td><td>${_check()}</td><td>${_check()}</td><td>${_check()}</td></tr>` : ''}
           <tr class="tier-group-row"><td colspan="4">${tblSecPts}</td></tr>
-          <tr><td>${tblRowPtsRate}</td><td class="tier-val">每$10得${prW}點</td><td class="tier-val">每$10得${prG}點</td><td class="tier-val">每$10得${prB}點</td></tr>
+          <tr><td>${tblRowPtsRate}</td><td class="tier-val">每$${per}得${prW}點</td><td class="tier-val">每$${per}得${prG}點</td><td class="tier-val">每$${per}得${prB}點</td></tr>
           <tr><td>${tblRowVipSvc}</td><td>${_dash()}</td><td>${_dash()}</td><td>${_check()}</td></tr>
         </tbody>
       </table>
@@ -6140,18 +6144,18 @@ function _renderTierTerms(s) {
       <div class="tier-benefit-group"><div class="tier-bg-title">${secWhiteOverview}</div><ul class="tier-blist">
         <li class="tier-bitem">${_dot('white')}<span>${descWhiteRegister}</span></li>
         <li class="tier-bitem">${_dot('white')}<span>累計期限：白卡會員於白卡會籍有效期間，消費累計滿 <strong>$${gf}（含）</strong>即可升等為綠卡會員。</span></li>
-        <li class="tier-bitem">${_dot('white')}<span>帳戶連續 <strong>${wiy} 年（含）</strong>無消費紀錄，會籍資格將自動終止；點數或優惠券請於終止前兌換使用。</span></li>
+        <li class="tier-bitem">${_dot('white')}<span>帳戶連續 <strong>${wiy} 年（含）</strong>無消費紀錄，會籍資格將自動終止（點數歸零、優惠券失效、累計消費重新計算）；點數或優惠券請於終止前兌換使用。</span></li>
       </ul></div>
       <div class="tier-benefit-group"><div class="tier-bg-title">${secWhiteChannel}</div><ul class="tier-blist">
-        <li class="tier-bitem">${_dot('white')}<span>每週一/三/五單筆消費滿 NT$${wMin}（含）以上享折起優惠。</span></li>
+        ${weeklyLi('white')}
         <li class="tier-bitem">${_dot('white')}<span>新會員入會禮：<strong>$${joinAmt} 線上優惠券</strong>（滿$${joinMin}可抵用）。</span></li>
       </ul></div>
       <div class="tier-benefit-group"><div class="tier-bg-title">${secBday}</div><ul class="tier-blist">
         <li class="tier-bitem">${_dot('white')}<span>生日當月享 <strong>$${bwA} 線上優惠券</strong>（滿$${bwM}可抵用）。</span></li>
-        <li class="tier-bitem">${_dot('white')}<span>${descBdayLottery}</span></li>
+        ${lotN ? `<li class="tier-bitem">${_dot('white')}<span>${descBdayLottery}每月抽出 ${lotN} 名，次月初由系統抽出並通知。</span></li>` : ''}
       </ul></div>
       <div class="tier-benefit-group"><div class="tier-bg-title">${secPts}</div><ul class="tier-blist">
-        <li class="tier-bitem">${_dot('white')}<span>每消費 NT$10 累積 <strong>${prW} 點</strong>，點數可於結帳時折抵消費。</span></li>
+        <li class="tier-bitem">${_dot('white')}<span>每消費 NT$${per} 累積 <strong>${prW} 點</strong>，點數可於會員中心兌換商品。</span></li>
       </ul></div>
       <div class="tier-upgrade-hint">${hintWhite}</div>
     </div>
@@ -6159,17 +6163,15 @@ function _renderTierTerms(s) {
     <div class="tier-tab-pane" id="tpane-green">
       <div class="tier-benefit-group"><div class="tier-bg-title">${secUpgradeQual}</div><ul class="tier-blist">
         <li class="tier-bitem">${_dot('green')}<span>白卡會籍有效期間累計消費達 <strong>$${gf}（含）</strong> 自動升等。</span></li>
-        <li class="tier-bitem">${_dot('green')}<span>綠卡有效期限：升等起算 <strong>${gvy} 年</strong>；期間累計消費未達黑卡門檻，續卡須重新累積至$${gf}。</span></li>
+        <li class="tier-bitem">${_dot('green')}<span>綠卡有效期限：升等起算 <strong>${gvy} 年</strong>；期間累計消費未達黑卡門檻，續卡須於期間重新累積至$${gf}，未達則恢復為白卡。</span></li>
       </ul></div>
-      <div class="tier-benefit-group"><div class="tier-bg-title">${secChannel}</div><ul class="tier-blist">
-        <li class="tier-bitem">${_dot('green')}<span>每週一/三/五單筆消費滿 NT$${wMin}（含）以上享折起優惠。</span></li>
-      </ul></div>
+      ${wDisc ? `<div class="tier-benefit-group"><div class="tier-bg-title">${secChannel}</div><ul class="tier-blist">${weeklyLi('green')}</ul></div>` : ''}
       <div class="tier-benefit-group"><div class="tier-bg-title">${secBday}</div><ul class="tier-blist">
         <li class="tier-bitem">${_dot('green')}<span>生日當月享 <strong>$${bgA} 線上優惠券</strong>（滿$${bgM}可抵用）。</span></li>
-        <li class="tier-bitem">${_dot('green')}<span>門市 <strong>${sd}折</strong>優惠券 2 張。</span></li>
+        <li class="tier-bitem">${_dot('green')}<span>生日當月贈門市 <strong>${Number(sd) % 10 ? sd : sd / 10}折</strong>優惠券 2 張（到店出示會員條碼核銷）。</span></li>
       </ul></div>
       <div class="tier-benefit-group"><div class="tier-bg-title">${secPts}</div><ul class="tier-blist">
-        <li class="tier-bitem">${_dot('green')}<span>每消費 NT$10 累積 <strong>${prG} 點</strong>，點數可於結帳時折抵消費。</span></li>
+        <li class="tier-bitem">${_dot('green')}<span>每消費 NT$${per} 累積 <strong>${prG} 點</strong>，點數可於會員中心兌換商品。</span></li>
       </ul></div>
       <div class="tier-upgrade-hint">${hintGreen}</div>
     </div>
@@ -6177,25 +6179,25 @@ function _renderTierTerms(s) {
     <div class="tier-tab-pane" id="tpane-black">
       <div class="tier-benefit-group"><div class="tier-bg-title">${secUpgradeQual}</div><ul class="tier-blist">
         <li class="tier-bitem">${_dot('black')}<span>綠卡有效期間累計消費達 <strong>$${bf}（含）</strong> 自動升等為黑卡會員。</span></li>
-        <li class="tier-bitem">${_dot('black')}<span>黑卡有效期限：升等起算 <strong>${bvy} 年</strong>，期間續卡條件為重新累積消費達$${bf}。</span></li>
+        <li class="tier-bitem">${_dot('black')}<span>黑卡有效期限：升等起算 <strong>${bvy} 年</strong>，期間續卡條件為重新累積消費達$${bf}；未達但滿$${gf}者轉為綠卡，其餘恢復為白卡。</span></li>
       </ul></div>
       <div class="tier-benefit-group"><div class="tier-bg-title">${secChannel}</div><ul class="tier-blist">
-        <li class="tier-bitem">${_dot('black')}<span>每週一/三/五單筆消費滿 NT$${wMin}（含）以上享折起優惠。</span></li>
+        ${weeklyLi('black')}
         <li class="tier-bitem">${_dot('black')}<span>${descVipService}</span></li>
       </ul></div>
       <div class="tier-benefit-group"><div class="tier-bg-title">${secBday}</div><ul class="tier-blist">
         <li class="tier-bitem">${_dot('black')}<span>生日當月享 <strong>$${bbA} 線上優惠券</strong>（滿$${bbM}可抵用）。</span></li>
-        <li class="tier-bitem">${_dot('black')}<span>門市 <strong>${sd}折</strong>優惠券 2 張。</span></li>
+        <li class="tier-bitem">${_dot('black')}<span>生日當月贈門市 <strong>${Number(sd) % 10 ? sd : sd / 10}折</strong>優惠券 2 張（到店出示會員條碼核銷）。</span></li>
       </ul></div>
       <div class="tier-benefit-group"><div class="tier-bg-title">${secPts}</div><ul class="tier-blist">
-        <li class="tier-bitem">${_dot('black')}<span>每消費 NT$10 累積 <strong>${prB} 點</strong>，最高回饋率，點數可於結帳時折抵消費。</span></li>
+        <li class="tier-bitem">${_dot('black')}<span>每消費 NT$${per} 累積 <strong>${prB} 點</strong>，最高回饋率，點數可於會員中心兌換商品。</span></li>
       </ul></div>
       <div class="tier-upgrade-hint" style="background:#1a1a1a;color:rgba(255,255,255,0.75);">${hintBlack}</div>
     </div>
 
     <div class="terms-section-title">服務條款</div>
     <p class="terms-para"><strong>一、會籍管理</strong><br>${s.terms_management || ''}</p>
-    <p class="terms-para"><strong>二、點數使用</strong><br>${s.terms_points || ''}</p>
+    <p class="terms-para"><strong>二、點數使用</strong><br>${s.terms_points || ''}${expM ? `<br>點數自取得日起 ${expM} 個月內有效，先取得的點數優先扣抵。` : ''}</p>
     <p class="terms-para"><strong>三、優惠券規範</strong><br>${s.terms_coupons || ''}</p>
     <p class="terms-para"><strong>四、升等規則</strong><br>${s.terms_upgrade || ''}</p>
     <p class="terms-para"><strong>五、條款修改</strong><br>${s.terms_modification || ''}</p>
@@ -6209,7 +6211,7 @@ async function _loadMcStats() {
     const cr = await fetch('/api/member/coupons', { credentials: 'include' });
     if (cr.ok) {
       const coupons = await cr.json();
-      const active = coupons.filter(c => !c.used).length;
+      const active = coupons.filter(c => !c.is_used && c.is_active && (!c.end_date || c.end_date >= new Date(Date.now() + 288e5).toISOString().slice(0,10))).length;
       document.getElementById('mc-stat-coupons').textContent = active;
       const menuC = document.getElementById('mc-menu-coupons');
       if (menuC) menuC.textContent = active;
@@ -6224,21 +6226,13 @@ async function _loadMcStats() {
       const menuBk = document.getElementById('mc-menu-bookings');
       if (menuBk) menuBk.textContent = bks.length || '';
       const confirmed = bks.filter(b => b.status === 'confirmed' || b.status === 'completed');
-      const bookingTotal = confirmed.reduce((s, b) => s + (b.total_price || 0), 0);
-      document.getElementById('mc-cumul-spend').textContent = '$' + bookingTotal.toLocaleString();
       document.getElementById('mc-cumul-visits').textContent = confirmed.length;
       document.getElementById('mc-stat-consumption').textContent = confirmed.length;
-      // 加上掃碼消費金額（與後台 _calc_member_tier 一致）
-      let scanTotal = 0;
-      try {
-        const pr = await fetch('/api/member/points', { credentials: 'include' });
-        if (pr.ok) {
-          const pts = await pr.json();
-          scanTotal = (pts.transactions || []).filter(p => p.type === 'earn' && !p.booking_id && (p.amount || 0) > 0)
-                                             .reduce((s, p) => s + (p.amount || 0), 0);
-        }
-      } catch {}
-      const total = bookingTotal + scanTotal;
+      // 等級、累計消費、有效期限一律以後端推算為準（含掃碼消費與會籍年限）
+      const mr = await fetch('/api/members/me', { credentials: 'include' });
+      const ms = (mr.ok && (await mr.json()).membership) || { tier: 'white', spent: 0, term_spent: 0, expires: '' };
+      const total = ms.spent;
+      document.getElementById('mc-cumul-spend').textContent = '$' + total.toLocaleString();
       // Tier thresholds
       let gt = 6000, bt = 20000;
       try {
@@ -6249,17 +6243,19 @@ async function _loadMcStats() {
       } catch {}
       // Determine tier + progress bar
       let tierName, tierKey, hint2, barPct = 0;
-      if (total >= bt) {
+      const until = ms.expires ? `（有效至 ${ms.expires.replace(/-/g, '/')}）` : '';
+      if (ms.tier === 'black') {
         tierName = '黑卡會員'; tierKey = 'black';
-        hint2 = '您已達頂級黑卡會員，感謝支持！';
+        const need = bt - ms.term_spent;
+        hint2 = (need > 0 && ms.expires ? `再消費 $${need.toLocaleString()} 即可續卡` : '您已達頂級黑卡會員，感謝支持！') + until;
         barPct = 100;
-      } else if (total >= gt) {
+      } else if (ms.tier === 'green') {
         tierName = '綠卡會員'; tierKey = 'green';
-        hint2 = `再累計 $${(bt - total).toLocaleString()} 可升等黑卡`;
-        barPct = Math.min(99, Math.round((total - gt) / (bt - gt) * 100));
+        hint2 = `再累計 $${Math.max(0, bt - total).toLocaleString()} 可升等黑卡` + until;
+        barPct = Math.max(0, Math.min(99, Math.round((total - gt) / (bt - gt) * 100)));
       } else {
         tierName = '白卡會員'; tierKey = 'white';
-        hint2 = `再累計 $${(gt - total).toLocaleString()} 可升等綠卡`;
+        hint2 = `再累計 $${Math.max(0, gt - total).toLocaleString()} 可升等綠卡`;
         barPct = Math.min(99, Math.round(total / gt * 100));
       }
       // Update legacy IDs
@@ -6539,7 +6535,7 @@ async function _loadMcCouponBadge() {
     const res = await fetch(`${API}/api/member/coupons`, { credentials: 'include' });
     if (!res.ok) return;
     const coupons = await res.json();
-    const today = new Date().toISOString().slice(0,10);
+    const today = new Date(Date.now() + 288e5).toISOString().slice(0,10);
     const unused = coupons.filter(c => !c.is_used && c.is_active && (!c.end_date || c.end_date >= today)).length;
     const badge = document.getElementById('mc-badge-coupons');
     if (unused > 0) { badge.textContent = unused; badge.style.display = 'block'; }
@@ -6557,7 +6553,7 @@ function switchCouponTab(tab) {
 
 function _renderCoupons() {
   const el = document.getElementById('mc-coupons-list');
-  const today = new Date().toISOString().slice(0,10);
+  const today = new Date(Date.now() + 288e5).toISOString().slice(0,10);
   let filtered = _mcAllCoupons;
   if (_mcCouponTab === 'active') {
     filtered = _mcAllCoupons.filter(c => !c.is_used && c.is_active && (!c.end_date || c.end_date >= today));
@@ -6581,7 +6577,9 @@ function _renderCoupons() {
     const dateStr = (c.start_date && c.end_date) ? `${c.start_date.replace(/-/g,'/')} ～ ${c.end_date.replace(/-/g,'/')}` :
                     c.end_date ? `至 ${c.end_date.replace(/-/g,'/')}` : '無使用期限';
     const tag = isUsed ? '<span class="ccr-tag">已使用</span>' : isExpired ? '<span class="ccr-tag" style="background:#bbb;">已逾期</span>' : '';
-    const useBtn = (!isUsed && !isExpired)
+    const useBtn = (!isUsed && !isExpired && c.store_only)
+      ? '<div style="font-size:12px;color:var(--teal);font-weight:600;">門市消費時，出示會員條碼給店員核銷</div>'
+      : (!isUsed && !isExpired)
       ? `<button class="coupon-use-btn" onclick="useCouponInBooking('${c.code}')">立即使用 →</button>`
       : '';
     return `<div class="coupon-card-eslite${extraCls}">
@@ -6607,6 +6605,7 @@ async function loadMcCoupons() {
     _mcAllCoupons = await res.json();
     if (!Array.isArray(_mcAllCoupons)) _mcAllCoupons = [];
     _renderCoupons();
+    document.getElementById('mc-bday-box').style.display = _currentMember && !_currentMember.birthday ? 'flex' : 'none';
   } catch(e) {
     el.innerHTML = '<div style="color:var(--red);text-align:center;padding:20px;">載入失敗</div>';
   }
@@ -6624,7 +6623,8 @@ async function applyBookingCoupon() {
   const priceText = document.getElementById('sum-price')?.textContent?.replace(/[^0-9]/g, '') || '0';
   const amount = parseInt(_bookingOriginalPrice || priceText || 0, 10);
   try {
-    const res = await fetch(`${API}/api/coupon/validate?code=${encodeURIComponent(code)}&amount=${amount}&room_id=${state.roomId || ''}&start_time=${encodeURIComponent(state.startTime || '')}`, { credentials: 'include' });
+    const top = Math.max(..._orderAmounts()) || amount;   // 拆成多筆訂單時，優惠券用在金額最高的一筆
+    const res = await fetch(`${API}/api/coupon/validate?code=${encodeURIComponent(code)}&amount=${top}&room_id=${state.roomId || ''}&start_time=${encodeURIComponent(_orderStart())}`, { credentials: 'include' });
     const data = await res.json();
     if (!res.ok || !data.valid) {
       msgEl.textContent = data.error || '優惠碼無效';
@@ -6658,52 +6658,50 @@ function removeBookingCoupon() {
   _refreshCouponDisplay();
 }
 
-function _refreshCouponDisplay() {
-  const discountRow = document.getElementById('sum-discount-row');
-  const discountEl  = document.getElementById('sum-discount');
-  const originalRow = document.getElementById('sum-original-row');
-  const originalEl  = document.getElementById('sum-original');
-  const priceEl     = document.getElementById('sum-price');
-  if (!priceEl) return;
-  if (_bookingCoupon && _bookingCoupon.discount > 0) {
-    const orig = _bookingOriginalPrice;
-    const final = Math.max(0, orig - _bookingCoupon.discount);
-    priceEl.textContent = `NT$ ${final.toLocaleString()}`;
-    if (discountRow) discountRow.style.display = '';
-    if (discountEl) discountEl.textContent = `-NT$ ${_bookingCoupon.discount.toLocaleString()}`;
-    if (originalRow) originalRow.style.display = '';
-    if (originalEl) originalEl.textContent = `NT$ ${orig.toLocaleString()}`;
-  } else {
-    if (discountRow) discountRow.style.display = 'none';
-    if (originalRow) originalRow.style.display = 'none';
-    // restore original price
-    if (_bookingOriginalPrice) priceEl.textContent = `NT$ ${_bookingOriginalPrice.toLocaleString()}`;
+// 各筆訂單的原價（不連續時段會拆成多筆訂單，折扣逐筆計算）
+function _orderAmounts() {
+  if (state.mode !== 'block' && state.segments && state.segments.length)
+    return state.segments.map(s => Math.floor((toMin(s.end) - toMin(s.start)) / 60 * state.roomRate));
+  return [_bookingOriginalPrice];
+}
+function _orderStart() {
+  if (state.mode !== 'block') return state.startTime || '';
+  const picked = ((state.blockCfg || {}).blocks || []).filter(b => state.blocks.includes(b.id));
+  return picked.map(b => b.start).sort()[0] || '';
+}
+// 向後端試算折扣（與實際下單同一套計算），更新費用明細
+let _previewSeq = 0;
+async function _refreshCouponDisplay() {
+  const $ = id => document.getElementById(id);
+  const orig = _bookingOriginalPrice, seq = ++_previewSeq;
+  ['sum-vip-discount-row', 'sum-discount-row', 'sum-original-row'].forEach(id => { $(id).style.display = 'none'; });
+  if (!orig || !state.date) return;
+  $('sum-price').textContent = formatMoney(orig);
+  let d;
+  try {
+    const q = new URLSearchParams({ amounts: _orderAmounts().join(','), date: state.date, room_id: state.roomId || '',
+      start_time: _orderStart(), coupon: _bookingCoupon?.coupon?.code || '' });
+    const r = await fetch(`${API}/api/price-preview?${q}`, { credentials: 'include' });
+    if (!r.ok) return;
+    d = await r.json();
+  } catch { return; }
+  if (seq !== _previewSeq || !_bookingOriginalPrice) return;   // 已改選其他時段
+  if (d.coupon_error) {   // 改了時段後不再符合優惠券條件
+    const msg = $('coupon-apply-msg');
+    msg.textContent = d.coupon_error;
+    msg.style.cssText = 'margin-top:8px;font-size:12px;display:block;color:var(--red);';
+    _bookingCoupon = null;
   }
+  const minus = n => `-NT$ ${n.toLocaleString()}`;
+  if (d.auto_discount) { $('sum-vip-discount-lbl').textContent = d.auto_label; $('sum-vip-discount').textContent = minus(d.auto_discount); $('sum-vip-discount-row').style.display = ''; }
+  if (d.coupon_discount) { $('sum-discount').textContent = minus(d.coupon_discount); $('sum-discount-row').style.display = ''; }
+  if (d.total < d.original) { $('sum-original').textContent = formatMoney(d.original); $('sum-original-row').style.display = ''; }
+  $('sum-price').textContent = formatMoney(d.total);
 }
 
 function _setBookingOriginalPrice(price) {
   _bookingOriginalPrice = price;
-  _refreshVipDiscount();
-  if (_bookingCoupon) _refreshCouponDisplay();
-}
-
-function _refreshVipDiscount() {
-  const vip = (_currentMember && _currentMember.vip_discount) || 0;
-  const vipRow  = document.getElementById('sum-vip-discount-row');
-  const vipEl   = document.getElementById('sum-vip-discount');
-  const priceEl = document.getElementById('sum-price');
-  if (!vipRow) return;
-  if (vip > 0 && _bookingOriginalPrice) {
-    const disc = Math.round(_bookingOriginalPrice * (1 - vip / 100));
-    vipRow.style.display = '';
-    if (vipEl) vipEl.textContent = `-NT$ ${disc.toLocaleString()}`;
-    // reflect on price display only when no coupon is active
-    if (!_bookingCoupon && priceEl) {
-      priceEl.textContent = `NT$ ${Math.max(0, _bookingOriginalPrice - disc).toLocaleString()}`;
-    }
-  } else {
-    vipRow.style.display = 'none';
-  }
+  _refreshCouponDisplay();
 }
 
 function useCouponInBooking(code) {
@@ -6717,6 +6715,20 @@ function useCouponInBooking(code) {
     const box = document.getElementById('coupon-apply-box');
     if (box) box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }, 500);
+}
+
+async function saveBirthday() {
+  const v = document.getElementById('mc-bday-input').value;
+  if (!v || v > new Date().toISOString().slice(0, 10)) { alert('請選擇正確的生日'); return; }
+  if (!confirm(`您的生日是 ${v} 嗎？`)) return;
+  try {
+    const r = await fetch(`${API}/api/members/profile`, { method: 'PATCH', credentials: 'include',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ birthday: v }) });
+    const d = await r.json();
+    if (!r.ok) { alert(d.error || '儲存失敗'); return; }
+    _currentMember = { ..._currentMember, ...d.member };
+    loadMcCoupons(); _loadMcCouponBadge();
+  } catch { alert('網路錯誤，請稍後再試'); }
 }
 
 async function claimCoupon() {
@@ -6749,10 +6761,10 @@ async function loadMcPoints() {
     const data = await res.json();
     const bal = data.balance ?? 0;
     document.getElementById('mc-pts-balance').textContent = bal.toLocaleString();
-    document.getElementById('mc-pts-cash').textContent = Math.floor(bal).toLocaleString();
     document.getElementById('mc-points-val').textContent = bal;
     const yr = new Date().getFullYear();
-    document.getElementById('mc-pts-expiry').textContent = `${yr}年到期：0點，${yr+1}年到期：0點`;
+    const ex = data.expiring;
+    document.getElementById('mc-pts-expiry').textContent = ex ? `${yr}年到期：${(ex[yr] || 0).toLocaleString()}點，${yr+1}年到期：${(ex[yr+1] || 0).toLocaleString()}點` : '點數無使用期限';
     const months = parseInt(document.getElementById('pts-period-select')?.value || '3', 10);
     const cutoff = new Date(); cutoff.setMonth(cutoff.getMonth() - months);
     const txs = (data.transactions || []).filter(t => !t.created_at || new Date(t.created_at) >= cutoff);
@@ -6763,7 +6775,7 @@ async function loadMcPoints() {
     listEl.innerHTML = txs.map(t => {
       const sign = t.points > 0 ? '+' : '';
       const valCls = t.type === 'earn' ? 'pts-earn-val' : t.type === 'spend' ? 'pts-spend-val' : 'pts-adjust-val';
-      const catStr = t.type === 'earn' ? '消費獲得' : t.type === 'spend' ? '點數使用' : '點數調整';
+      const catStr = t.type === 'earn' ? '消費獲得' : t.type === 'spend' ? '點數使用' : t.type === 'expire' ? '點數到期' : '點數調整';
       return `<div class="pts-table-row">
         <div style="color:var(--ink-60);">${(t.created_at||'').slice(0,10)}</div>
         <div>${t.description || catStr}</div>
@@ -7212,7 +7224,7 @@ window.addEventListener('pageshow', function(e) {
       const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '');
       if (now.settings !== old.settings || now.rooms !== old.rooms) {
         if (state.roomId || typing || _aiChatOpen) { seen.settings = old.settings; seen.rooms = old.rooms; }
-        else { if (now.settings !== old.settings) await loadContent(); await loadRooms(); }
+        else { if (now.settings !== old.settings) { _tierData = null; await loadContent(); } await loadRooms(); }
       }
     } catch (e) { console.warn('sync', e); } finally { busy = false; }
   }

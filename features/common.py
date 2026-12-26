@@ -33,8 +33,9 @@ def site_url():
 
 
 def ensure_columns(table, cols):
-    """補上舊資料庫缺少的欄位。cols = {欄位: 'SQL 型別與預設'}"""
+    """補上舊資料庫缺少的欄位。cols = {欄位: 'SQL 型別與預設'}。回傳這次新增的欄位。"""
     from sqlalchemy import inspect as _sa_inspect
+    added = []
     try:
         existing = {c['name'] for c in _sa_inspect(A.db.engine).get_columns(table)}
         with A.db.engine.connect() as conn:
@@ -43,12 +44,14 @@ def ensure_columns(table, cols):
                     try:
                         conn.execute(A.db.text(f'ALTER TABLE {table} ADD COLUMN {col} {ddl}'))
                         conn.commit()
+                        added.append(col)
                         print(f'[features] 新增 {table}.{col}')
                     except Exception as e:  # 多個程序同時啟動時可能已被加上
                         conn.rollback()
                         print(f'[features] {table}.{col} 略過：{e}')
     except Exception as e:
         print(f'[features] 檢查 {table} 欄位失敗：{e}')
+    return added
 
 
 def cron_token():

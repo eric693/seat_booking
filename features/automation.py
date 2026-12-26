@@ -125,4 +125,7 @@ def internal_cron(task):
         return jsonify({'task': task, 'sent': send_due_reminders()})
     if task == 'expire-unpaid':
         return jsonify({'task': task, 'cancelled': expire_unpaid()})
+    if task == 'member-daily':   # 每天一次：點數到期、會籍、生日禮、抽獎
+        from . import benefits
+        return jsonify({'task': task, **benefits.run_daily()})
     return jsonify({'error': 'unknown task'}), 404

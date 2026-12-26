@@ -79,8 +79,28 @@ ok('照片', '刪除', A.delete(f'{B}/admin/api/rooms/{rid}/photos/0').ok)
 ff = j(A.get(f'{B}/admin/api/site-content')).get('form_fields')
 ok('設定', '表單欄位儲存', A.post(f'{B}/admin/api/site-content', json={'form_fields': ff}).ok)
 ok('設定', '文字內容儲存並同步前台', A.post(f'{B}/admin/api/site-content', json={'site_subtitle': 'QA 副標'}).ok and j(requests.get(f'{B}/api/site-content'))['site_subtitle'] == 'QA 副標')
-ts = j(A.get(f'{B}/admin/api/tier-settings'))
-ok('設定', '會員等級讀寫', isinstance(ts, dict) and A.post(f'{B}/admin/api/tier-settings', json=ts).ok)
+_dash = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'static/admin_dashboard.html'), encoding='utf-8').read()
+import re
+_tk = re.findall(r"'(\w+)'", _dash[_dash.index('const _TIER_KEYS'):].split('];')[0])
+TS = f'{B}/admin/api/tier-settings'; ts = j(A.get(TS)); _orig = dict(ts)
+ok('等級', f'後台 {len(_tk)} 個等級欄位後端全部認得', len(_tk) > 40 and not set(_tk) - set(ts), set(_tk) - set(ts))
+_new = {k: ('7' if str(ts[k]).replace('.', '').isdigit() else f'QA-{k}') for k in _tk}; _new.update(green_threshold='100', black_threshold='1000')
+r = A.post(TS, json=_new); _back = j(A.get(TS))
+ok('等級', '每個欄位都真的存得進去', r.ok and all(_back[k] == v for k, v in _new.items()), [k for k in _new if _back.get(k) != _new[k]])
+ok('等級', '防呆：黑卡門檻要大於綠卡、數值不可為文字', A.post(TS, json={'black_threshold': '50'}).status_code == 400 and A.post(TS, json={'pts_rate_green': 'abc'}).status_code == 400)
+def tstat(): return j(A.get(f'{B}/admin/api/membership/stats'))
+def scan(mid, amt): return j(A.post(f'{B}/admin/api/scan/earn-points', json={'member_id': mid, 'amount': amt}))
+A.post(TS, json={**_orig, 'pts_rate_green': '3'}); A.post(f'{B}/admin/api/site-content', json={'points_per_amount': '10'})
+_tm = j(A.post(f'{B}/admin/api/members', json={'name': 'QA等級', 'phone': '0911777888'}))['member']['id']; s0 = tstat()
+ok('等級', '統計有白／綠／黑且加總等於會員數', s0.get('total') and s0['white'] + s0['green'] + s0['black'] == s0['total'], s0)
+_gt, _bt = float(_orig['green_threshold']), float(_orig['black_threshold'])
+r1 = scan(_tm, _gt); s1 = tstat()
+ok('等級', '消費達門檻升綠卡，統計同步', r1.get('tier') == 'white' and s1['green'] == s0['green'] + 1 and s1['white'] == s0['white'] - 1, (r1, s1))
+r2 = scan(_tm, 100); ok('等級', '後台設定的綠卡點數倍率生效', r2.get('tier') == 'green' and r2.get('earned') == 30, r2)
+psql(f"insert into bookings (booking_number,room_id,customer_name,customer_phone,date,start_time,end_time,status,total_price) values ('QATIER',{rid},'QA','0911777888','2026-01-02','09:00','10:00','completed',{int(_bt)})")
+ok('等級', '已完成的預約也計入消費，升黑卡', tstat()['black'] == s0['black'] + 1, tstat())
+psql("delete from bookings where booking_number='QATIER'"); A.post(TS, json=_orig)
+ok('設定', '會員等級讀寫', A.post(TS, json=ts).ok)
 cfg = j(requests.get(f'{B}/api/block-config'))
 bad = json.loads(json.dumps(cfg)); bad['blocks'][1]['start'] = '11:00'
 ok('設定', '防呆：時段重疊被擋', A.post(f'{B}/admin/api/site-content', json={'block_config': json.dumps(bad)}).status_code == 400)
@@ -163,6 +183,8 @@ A.post(f'{B}/admin/api/site-content', json={'auto_confirm': '0'})
 
 # ── 前一天提醒 ──
 token = open(os.environ['CRON_TOKEN_FILE']).read().strip()
+def remind(): return j(requests.post(f'{B}/internal/cron/reminders', headers={'X-Cron-Token': token})).get('sent')
+A.post(f'{B}/admin/api/site-content', json={'reminder_enabled': '0'})   # 正式站可能關閉提醒，測試自行控制開關
 # 明天可能已有正式資料的預約或封鎖：依序嘗試不同時段直到成功
 _cands = [{'blocks': [x]} for x in ('morning', 'afternoon', 'night')] if MODE != 'hourly' else \
          [{'start_time': f'{h:02d}:00', 'end_time': f'{h + 1:02d}:00'} for h in range(8, 21)]
@@ -177,9 +199,16 @@ if r.status_code != 201:
         psql(f"update bookings set date='{tw_date(1)}' where id={j(r)['booking']['id']}")
 bt = j(r).get('booking', {}).get('id')
 ok('提醒', '建立明天的預約', r.status_code == 201, r.text)
+RS = f'select reminder_sent_at is not null from bookings where id={bt}'
+remind(); ok('提醒', '後台關閉提醒時不寄', psql(RS) == 'f')
+A.post(f'{B}/admin/api/site-content', json={'reminder_enabled': '1'})
 rr = requests.post(f'{B}/internal/cron/reminders', headers={'X-Cron-Token': token})
 ok('提醒', '排程執行', rr.ok, rr.text)
-ok('提醒', '已標記寄出（不會重複寄）', psql(f'select reminder_sent_at is not null from bookings where id={bt}') == 't')
+ok('提醒', '已標記寄出（不會重複寄）', psql(RS) == 't')
+_at = psql(f'select reminder_sent_at from bookings where id={bt}'); remind()
+ok('提醒', '再次執行不重複寄', psql(f'select reminder_sent_at from bookings where id={bt}') == _at)
+A.patch(f'{B}/admin/api/bookings/{bt}', json={'note': '只改備註'}); ok('提醒', '沒改日期不會重寄', psql(RS) == 't')
+r = A.patch(f'{B}/admin/api/bookings/{bt}', json={'date': tw_date(48)}); ok('提醒', '改期後會重新提醒', r.ok and psql(RS) == 'f', r.text)
 ok('提醒', '錯誤 token 被拒', requests.post(f'{B}/internal/cron/reminders', headers={'X-Cron-Token': 'x'}).status_code == 403)
 
 # ── 線上付款（綠界測試環境）──

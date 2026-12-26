@@ -1856,7 +1856,7 @@ class Coupon(db.Model):
     start_date     = db.Column(db.String(20))
     end_date       = db.Column(db.String(20))
     is_active      = db.Column(db.Boolean, default=True)
-    min_tier       = db.Column(db.String(20), default='')    # '' = all tiers; 'silver','gold','platinum'
+    min_tier       = db.Column(db.String(20), default='')    # '' = 不限；'green'、'black'（舊代碼見 _LEGACY_TIERS）
     first_booking_only = db.Column(db.Boolean, default=False)
     room_ids       = db.Column(db.Text, default='')          # comma-separated room IDs, '' = all rooms
     valid_time_from = db.Column(db.String(5), default='')    # 'HH:MM', '' = no restriction
@@ -2528,7 +2528,7 @@ def _award_booking_points(b):
                 _rate = _get_tier_pts_rate(_tier)
                 earned = max(0, int(_base * _rate))
                 member.points = (member.points or 0) + earned
-                tier_label = {'normal': '一般', 'silver': '銀卡', 'gold': '金卡', 'platinum': '白金'}.get(_tier, '')
+                tier_label = TIER_LABELS.get(_tier, '')
                 db.session.add(PointTransaction(
                     member_id=member.id, type='earn', points=earned,
                     amount=b.total_price or 0,
@@ -3233,10 +3233,10 @@ def create_booking():
                         (Member.phone == data.get('customer_phone', data.get('phone', ''))) |
                         (Member.email == data.get('customer_email', data.get('email', '')))
                     ).first()
-                    _member_tier = _calc_member_tier(_booking_member) if _booking_member else 'normal'
-                    _tier_order = {'normal': 0, 'silver': 1, 'gold': 2, 'platinum': 3}
-                    if _tier_order.get(_member_tier, 0) < _tier_order.get(_c.min_tier, 0):
-                        _tier_label = {'silver': '銀卡', 'gold': '金卡', 'platinum': '白金'}.get(_c.min_tier, _c.min_tier)
+                    _member_tier = _calc_member_tier(_booking_member) if _booking_member else 'white'
+                    _need = norm_tier(_c.min_tier)
+                    if TIER_ORDER.get(_member_tier, 0) < TIER_ORDER.get(_need, 0):
+                        _tier_label = TIER_LABELS.get(_need, _need)
                         return jsonify({'success': False, 'error': f'此優惠券限{_tier_label}以上會員使用'}), 400
                 # first_booking_only check
                 if _c.first_booking_only:
@@ -6394,6 +6394,8 @@ def _apply_booking_patch(b, d):
     if 'customer_phone' in d: b.customer_phone = (d['customer_phone'] or '').strip()
     if 'customer_email' in d: b.customer_email = (d['customer_email'] or '').strip() or None
     if 'department'     in d: b.department     = (d['department'] or '').strip() or None
+    if 'date' in d and (d['date'] or '').strip() != b.date:
+        b.reminder_sent_at = None   # 改期後，新日期的前一天要重新提醒
     if 'date'           in d: b.date           = (d['date'] or '').strip()
     if 'start_time'     in d: b.start_time     = (d['start_time'] or '').strip()
     if 'end_time'       in d: b.end_time       = (d['end_time'] or '').strip()
@@ -7483,10 +7485,10 @@ def coupon_validate():
             return jsonify({'valid': False, 'error': '您已使用過此優惠券'}), 400
     # 會員等級限制（與訂單建立時的檢查一致）
     if c.min_tier:
-        _tier = _calc_member_tier(member) if member else 'normal'
-        _order = {'normal': 0, 'silver': 1, 'gold': 2, 'platinum': 3}
-        if _order.get(_tier, 0) < _order.get(c.min_tier, 0):
-            _label = {'silver': '銀卡', 'gold': '金卡', 'platinum': '白金'}.get(c.min_tier, c.min_tier)
+        _tier = _calc_member_tier(member) if member else 'white'
+        _need = norm_tier(c.min_tier)
+        if TIER_ORDER.get(_tier, 0) < TIER_ORDER.get(_need, 0):
+            _label = TIER_LABELS.get(_need, _need)
             return jsonify({'valid': False, 'error': f'此優惠券限{_label}以上會員使用'}), 400
     # 首次預約限定
     if c.first_booking_only and member:
@@ -7783,58 +7785,85 @@ def admin_consumption():
 # 會員制度 / 分級設定 API
 # ─────────────────────────────────────────────
 
+# 會員等級：與後台「會員等級設定」、前台會員卡一致（白卡／綠卡／黑卡）
+TIER_ORDER  = {'white': 0, 'green': 1, 'black': 2}
+TIER_LABELS = {'white': '白卡', 'green': '綠卡', 'black': '黑卡'}
+_LEGACY_TIERS = {'normal': 'white', 'silver': 'green', 'gold': 'black', 'platinum': 'black'}   # 舊資料的等級代碼
+
+
+def norm_tier(t):
+    return _LEGACY_TIERS.get(t or '', t or '')
+
+
+# 數值設定（後台可改；留空＝用預設值）
+_TIER_NUMBERS = {
+    'tier_green_threshold':        '6000',
+    'tier_black_threshold':        '20000',
+    'tier_pts_rate_white':         '1',
+    'tier_pts_rate_green':         '1.5',
+    'tier_pts_rate_black':         '2',
+    'tier_join_coupon_amount':     '50',
+    'tier_join_coupon_min':        '500',
+    'tier_bday_white_amount':      '50',
+    'tier_bday_white_min':         '499',
+    'tier_bday_green_amount':      '100',
+    'tier_bday_green_min':         '1000',
+    'tier_bday_black_amount':      '150',
+    'tier_bday_black_min':         '1500',
+    'tier_green_booking_discount': '95',
+    'tier_black_booking_discount': '90',
+    'tier_green_validity_years':   '2',
+    'tier_black_validity_years':   '2',
+    'tier_white_inactive_years':   '5',
+    'tier_store_discount':         '85',
+    'tier_weekly_discount_min':    '777',
+    'tier_movie_ticket_price':     '250',
+    'tier_movie_ticket_limit':     '4',
+    'tier_points_expiry_months':   '24',
+    'tier_points_redeem_rate':     '100',
+}
+_OLD_JOIN_DESC = '即日起於本平台完成會員註冊，立即成為一般會員，享有各通路會員權益、消費累點等服務。依照累計消費金額自動升等為銀卡、金卡或白金會員，享有更多專屬權益。'
 _TIER_DEFAULTS = {
-    'tier_silver_threshold':          '6000',
-    'tier_gold_threshold':            '20000',
-    'tier_platinum_threshold':        '50000',
-    'tier_pts_rate_normal':           '1',
-    'tier_pts_rate_silver':           '1.5',
-    'tier_pts_rate_gold':             '2',
-    'tier_pts_rate_platinum':         '3',
-    'tier_join_coupon_amount':        '50',
-    'tier_join_coupon_min':           '500',
-    'tier_bday_normal_amount':        '50',
-    'tier_bday_normal_min':           '499',
-    'tier_bday_silver_amount':        '100',
-    'tier_bday_silver_min':           '1000',
-    'tier_bday_gold_amount':          '150',
-    'tier_bday_gold_min':             '1500',
-    'tier_bday_platinum_amount':      '200',
-    'tier_bday_platinum_min':         '2000',
-    'tier_silver_booking_discount':   '95',
-    'tier_gold_booking_discount':     '90',
-    'tier_platinum_booking_discount': '85',
-    'tier_silver_validity_years':     '2',
-    'tier_gold_validity_years':       '2',
-    'tier_platinum_validity_years':   '2',
-    'tier_normal_inactive_years':     '5',
-    'tier_store_discount':            '85',
-    'tier_weekly_discount_min':       '777',
-    'tier_movie_ticket_price':        '250',
-    'tier_movie_ticket_limit':        '4',
-    'tier_points_expiry_months':      '24',
-    'tier_points_redeem_rate':        '100',
-    'tier_join_desc':              '即日起於本平台完成會員註冊，立即成為一般會員，享有各通路會員權益、消費累點等服務。依照累計消費金額自動升等為銀卡、金卡或白金會員，享有更多專屬權益。',
+    **_TIER_NUMBERS,
+    'tier_join_desc':              '即日起於本平台完成會員註冊，立即成為白卡會員，享有各通路會員權益、消費累點等服務。依照累計消費金額自動升等為綠卡或黑卡會員，享有更多專屬權益。',
     'tier_terms_management':       '本平台保留修改、終止會員資格之權利，如有重大違規行為（惡意刷單、盜用帳號等），本平台得立即終止會籍並沒收點數及優惠券。',
     'tier_terms_points':           '點數不可轉讓、不可兌換現金。點數有效期限依本平台規定，逾期點數自動歸零。每筆消費之點數將於發票開立後 2 個工作日內歸戶。',
     'tier_terms_coupons':          '優惠券限會員本人使用，不得轉售或轉讓。各優惠券使用限制以券面標示為準，逾期不補發。',
     'tier_terms_upgrade':          '升等以實際消費金額（不含點數折抵、優惠券折抵部分）為計算基準。跨等級時，舊等級剩餘點數及優惠券保留至有效期限為止。',
     'tier_terms_modification':     '本平台得依業務需要修改本服務條款，修改後將公告於官網及 APP，修改後繼續使用本服務，視為同意修改後之條款。',
+    # 條款頁的標題與說明文字：預設留空，由前台顯示內建文字
+    **{f'tier_{k}': '' for k in (
+        'tbl_sec_join_gift', 'tbl_sec_bday_gift', 'tbl_sec_channel', 'tbl_sec_pts',
+        'tbl_row_upgrade', 'tbl_row_bday_lottery', 'tbl_row_space_disc', 'tbl_row_pts_rate', 'tbl_row_vip_svc',
+        'sec_white_overview', 'sec_white_channel', 'sec_upgrade_qual', 'sec_channel', 'sec_bday', 'sec_pts',
+        'desc_white_register', 'desc_bday_lottery', 'desc_vip_service', 'hint_white', 'hint_green', 'hint_black')},
 }
 
+
 def _get_all_tier_settings():
-    return {k.replace('tier_', ''): SiteContent.get(k) or v for k, v in _TIER_DEFAULTS.items()}
+    out = {k.replace('tier_', '', 1): SiteContent.get(k) or v for k, v in _TIER_DEFAULTS.items()}
+    if out['join_desc'] == _OLD_JOIN_DESC:   # 舊版預設文字提到已不存在的銀卡／金卡／白金
+        out['join_desc'] = _TIER_DEFAULTS['tier_join_desc']
+    return out
 
-def _calc_member_tier(member):
-    """依累計消費金額計算會員等級（normal/silver/gold/platinum）。
-    來源：①確認預約金額 ②掃碼累點的 amount 欄位。
+
+def _validate_tier_settings(d):
+    for key in _TIER_NUMBERS:
+        k = key.replace('tier_', '', 1)
+        if (_e := _num(d, k, 0, 1e9, k)): return _e
+    cur = _get_all_tier_settings()
+    green, black = (float(d.get(k) or (_TIER_DEFAULTS[f'tier_{k}'] if k in d else cur[k])) for k in ('green_threshold', 'black_threshold'))
+    if green <= 0 or black <= green:
+        return '黑卡門檻必須大於綠卡門檻，且兩者都要大於 0'
+    return ''
+
+
+def _calc_member_tier(member, ts=None):
+    """依累計消費金額計算會員等級（white/green/black），與前台會員卡的算法一致。
+    來源：①已確認／已完成的預約金額 ②掃碼累點的 amount 欄位。
     """
-    ts = _get_all_tier_settings()
-    silver_thresh   = float(ts.get('silver_threshold')   or 6000)
-    gold_thresh     = float(ts.get('gold_threshold')     or 20000)
-    platinum_thresh = float(ts.get('platinum_threshold') or 50000)
+    ts = ts or _get_all_tier_settings()
 
-    # ① 確認預約消費
     from sqlalchemy import or_
     booking_total = 0
     cond = []
@@ -7842,7 +7871,7 @@ def _calc_member_tier(member):
     if member.email: cond.append(Booking.customer_email == member.email)
     if cond:
         booking_total = db.session.query(func.sum(Booking.total_price)).filter(
-            or_(*cond), Booking.status == 'confirmed'
+            or_(*cond), Booking.status.in_(['confirmed', 'completed'])
         ).scalar() or 0
 
     # ② 掃碼累點消費（amount > 0 表示有記錄消費金額）
@@ -7854,13 +7883,9 @@ def _calc_member_tier(member):
     ).scalar() or 0
 
     total = booking_total + scan_total
-    if total >= platinum_thresh:
-        return 'platinum'
-    if total >= gold_thresh:
-        return 'gold'
-    if total >= silver_thresh:
-        return 'silver'
-    return 'normal'
+    if total >= float(ts['black_threshold']): return 'black'
+    if total >= float(ts['green_threshold']): return 'green'
+    return 'white'
 
 def _get_tier_pts_rate(tier):
     """取得該等級的點數倍率。"""
@@ -7879,9 +7904,10 @@ def admin_tier_settings():
     if request.method == 'GET':
         return jsonify(_get_all_tier_settings())
     d = request.get_json() or {}
+    if (_e := _validate_tier_settings(d)): return jsonify({'error': _e}), 400
     for bare_key, default in _TIER_DEFAULTS.items():
         full_key = bare_key
-        val = d.get(bare_key.replace('tier_', ''))
+        val = d.get(bare_key.replace('tier_', '', 1))
         if val is None:
             val = d.get(bare_key)
         if val is not None:
@@ -7898,34 +7924,12 @@ def admin_tier_settings():
 def admin_membership_stats():
     err = check_admin()
     if err: return err
-    silver_th   = int(SiteContent.get('tier_silver_threshold')   or '6000')
-    gold_th     = int(SiteContent.get('tier_gold_threshold')     or '20000')
-    platinum_th = int(SiteContent.get('tier_platinum_threshold') or '50000')
-
+    ts = _get_all_tier_settings()
+    out = {t: 0 for t in TIER_ORDER}
     members = Member.query.filter_by(is_blocked=False).all()
-    normal_count = silver_count = gold_count = platinum_count = 0
     for m in members:
-        bookings = Booking.query.filter(
-            Booking.customer_email == m.email,
-            Booking.status.in_(['confirmed', 'completed'])
-        ).all()
-        total = sum(b.total_price or 0 for b in bookings)
-        if total >= platinum_th:
-            platinum_count += 1
-        elif total >= gold_th:
-            gold_count += 1
-        elif total >= silver_th:
-            silver_count += 1
-        else:
-            normal_count += 1
-
-    return jsonify({
-        'normal':   normal_count,
-        'silver':   silver_count,
-        'gold':     gold_count,
-        'platinum': platinum_count,
-        'total':    len(members),
-    })
+        out[_calc_member_tier(m, ts)] += 1
+    return jsonify({**out, 'total': len(members)})
 
 
 # ─────────────────────────────────────────────
@@ -8008,7 +8012,7 @@ def scan_earn_points():
     tier = _calc_member_tier(m)
     rate = _get_tier_pts_rate(tier)
     pts  = max(0, int(base_pts * rate))
-    tier_label = {'normal': '一般', 'silver': '銀卡', 'gold': '金卡', 'platinum': '白金'}.get(tier, '')
+    tier_label = TIER_LABELS.get(tier, '')
     admin_name = session.get('admin_username', '管理員')
     desc = f'掃碼累點 NT${amount:.0f}（{tier_label} x{rate}，操作：{admin_name}）' + (f'【{note}】' if note else '')
     m.points = (m.points or 0) + pts

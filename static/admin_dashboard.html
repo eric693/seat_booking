@@ -6868,7 +6868,7 @@ async function saveTierSettings() {
       body: JSON.stringify(payload)
     });
     if (res.ok) toast('已儲存，前台條款頁將即時更新');
-    else toast('儲存失敗', 'error');
+    else toast((await res.json().catch(() => ({}))).error || '儲存失敗', 'error');
   } catch { toast('儲存失敗', 'error'); }
 }
 </script>

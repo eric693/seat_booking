@@ -429,6 +429,62 @@ ok('會員權限', '帳號管理員不能改超級管理員密碼', AM.put(f"{AU
 ok('會員權限', '帳號管理員不能建立更高權限帳號', AM.post(AU, json={'username': 'qaup', 'password': 'pw123456', 'role': 'admin'}).status_code == 403)
 ok('會員權限', '帳號管理員可管理權限較低的帳號', AM.put(f"{AU}/{_ids['qaview']}", json={'display_name': 'x'}).status_code == 200)
 ok('會員權限', '被拒絕後權限沒有改變', next(u for u in j(A.get(AU)) if u['username'] == 'qaaccmgr')['permissions'] == ['accounts', 'members'])
+# ── 各頁面的後端權限：每一支後台 API × 每一種頁面權限 ──
+import re, types
+from concurrent.futures import ThreadPoolExecutor
+_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+def _rules():
+    """不啟動網站，直接讀 features/permissions.py 的對照表。"""
+    dummy = types.SimpleNamespace(before_request=lambda f: f)
+    sys.modules['app'] = types.SimpleNamespace(app=dummy)
+    fl = types.ModuleType('flask'); fl.request = None; old = sys.modules.get('flask'); sys.modules['flask'] = fl
+    try:
+        ns = {}; exec(open(f'{_root}/features/permissions.py', encoding='utf-8').read(), ns); return ns
+    finally:
+        del sys.modules['app']; sys.modules.pop('flask')
+        if old: sys.modules['flask'] = old
+P = _rules(); RULES = P['RULES']
+src = [f'{_root}/app.py'] + [f'{_root}/features/{f}' for f in os.listdir(f'{_root}/features') if f.endswith('.py')]
+routes = {(m, u) for f in src for u, rest in re.findall(r"^@(?:A\.)?app\.route\('(/admin/api/[^']+)'(.*)\)", open(f, encoding='utf-8').read(), re.M)
+          for m in (re.findall(r"'([A-Z]+)'", rest) or ['GET'])} - {('POST', '/admin/api/login'), ('POST', '/admin/api/logout')}
+ok('頁面權限', f'{len(routes)} 支後台 API 全部已登記權限', len(routes) > 70 and routes == set(RULES), routes ^ set(RULES))
+def hit(s, m, u, **kw):
+    u = re.sub(r'<uid>', 'nouser', re.sub(r'<int:\w+>', '999999', u))
+    return s.request(m, B + u, **({'json': {}} if m != 'GET' and not kw else kw)).status_code
+none = staff('qanone', [])
+bad = {k: c for k, n in RULES.items() if n != P['ANY'] and (c := hit(none, *k)) != 403}
+ok('頁面權限', '沒有任何權限的帳號：全部被擋', not bad, bad)
+bad = {k: c for k in RULES if (c := hit(requests, *k)) != 401}
+ok('頁面權限', '未登入：全部 401', not bad, bad)
+PAGES = sorted({p for n in RULES.values() if isinstance(n, tuple) and not callable(n) for p in n})
+def only(p):
+    x = staff(f'qapg_{p}', [p]); out = {}
+    for k, n in RULES.items():
+        if isinstance(n, tuple):
+            c = hit(x, *k)
+            if (c == 403) == (p in n) or c >= 500: out[(p,) + k] = c
+    return out
+with ThreadPoolExecutor(4) as ex: bad = {k: v for d in ex.map(only, PAGES) for k, v in d.items()}
+ok('頁面權限', f'{len(PAGES)} 種單一頁面權限：只能用該頁的 API', not bad, bad)
+SC = f'{B}/admin/api/site-content'
+def one(p): x = requests.Session(); x.post(f'{B}/admin/api/login', json={'username': f'qapg_{p}', 'password': 'pw123456'}); return x
+def sc(s, **kw): return s.post(SC, json=kw).status_code
+CO, PY, SN, BL, RM, LC = one('content'), one('payment'), one('scan'), one('blocked'), one('rooms'), staff('qalc', ['linecontent'])
+ok('頁面權限', '文字內容不能改付款設定', sc(CO, payment_config='{}') == 403 and sc(CO, payment_online_enabled='1') == 403)
+ok('頁面權限', '夾帶其他頁欄位整筆拒絕', sc(CO, footer_text='HACK', payment_config='{}') == 403 and j(A.get(SC)).get('footer_text') != 'HACK')
+ok('頁面權限', '各頁能存自己的設定', [sc(CO, hero_badge='x'), sc(PY, payment_timeout_minutes='30'), sc(SN, points_per_amount='10'), sc(LC, line_ai_hint='x')] == [200] * 4)
+ok('頁面權限', 'LINE 訊息文字不能改網站文字', sc(LC, hero_badge='x') == 403)
+A.post(SC, json={'payment_config': json.dumps({'ecpay': {'hash-key': 'SECRETKEY'}})})
+ok('頁面權限', '金流金鑰只有付款設定權限看得到', 'SECRETKEY' not in CO.get(SC).text and 'SECRETKEY' in PY.get(SC).text)
+RU = f'{B}/admin/api/rooms/{rid}'; _tc = next(x for x in j(A.get(f'{B}/admin/api/rooms')) if x['id'] == rid).get('time_config') or ''
+ok('頁面權限', '封鎖時段只能改空間的時段設定', BL.put(RU, json={'time_config': _tc}).ok and BL.put(RU, json={'time_config': _tc, 'hourly_rate': 1}).status_code == 403)
+ok('頁面權限', '會議室管理可改空間', RM.put(RU, json={'floor': '1F'}).ok)
+ll = j(CO.get(f'{B}/admin/api/login-logs?per=200')).get('logs', [])
+ok('頁面權限', '沒有登入紀錄權限：只看得到自己的', ll and {l['username'] for l in ll} == {'qapg_content'}, len(ll))
+A.post(f'{B}/admin/api/accounts', json={'username': 'qamgr', 'password': 'pw123456', 'role': 'manager'})
+_mg = next((u for u in j(A.get(f'{B}/admin/api/accounts')) if u['username'] == 'qamgr'), {})
+ok('頁面權限', '店長角色可儲存並自動帶入預設權限', _mg.get('role') == 'manager' and 'rooms' in _mg.get('permissions', []), _mg)
+ok('頁面權限', '舊帳號有文字內容的已自動帶入 LINE 訊息文字', psql("select count(*) from admin_users where username not like 'qa%' and role<>'superadmin' and permissions like '%\"content\"%' and permissions not like '%linecontent%'") == '0')
 codes = [requests.post(f'{B}/admin/api/login', json={'username': 'nobody', 'password': 'x'}).status_code for _ in range(6)]
 ok('安全', '後台登入失敗 5 次後鎖定', codes[-1] == 429, codes)
 au = j(A.get(f'{B}/admin/api/audit-logs?q=優惠券'))

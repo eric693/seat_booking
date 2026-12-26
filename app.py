@@ -1594,9 +1594,13 @@ class BlockedSlot(db.Model):
 
 # 後台權限代碼：頁面級（選單）＋「會員管理」頁內的細項操作。
 # 'members' 本身只代表「能看會員列表」；每個操作要另外勾選，沒勾的後端會直接拒絕。
-ADMIN_PAGE_PERMS = ['dashboard','bookings','rooms','content','photos','formfields','blocked',
-                    'lineusers','members','tier','redemption','coupons','points','consumption',
-                    'scan','chat','lineqa','linecontent','payment','accounts','logs']
+PAGE_PERM_LABELS = {
+    'dashboard': '儀表板', 'bookings': '預約管理', 'rooms': '會議室管理', 'content': '文字內容',
+    'photos': '照片管理', 'formfields': '表單欄位', 'blocked': '封鎖時段', 'lineusers': 'LINE用戶',
+    'members': '會員管理', 'tier': '會員等級設定', 'redemption': '點數兌換管理', 'coupons': '優惠券管理',
+    'points': '點數專區', 'consumption': '消費紀錄', 'scan': '掃碼累點', 'chat': '聊天記錄',
+    'lineqa': 'LINE問答', 'linecontent': 'LINE訊息文字', 'payment': '付款設定', 'accounts': '帳號管理', 'logs': '登入紀錄',
+}
 MEMBER_ACTION_PERMS = {
     'members.contact':  '查看完整 Email／手機',
     'members.bookings': '查看預約記錄',
@@ -1607,7 +1611,7 @@ MEMBER_ACTION_PERMS = {
     'members.block':    '停用／解除停用會員',
     'members.delete':   '刪除會員',
 }
-ADMIN_ALL_PERMS = ADMIN_PAGE_PERMS + list(MEMBER_ACTION_PERMS)
+ADMIN_ALL_PERMS = list(PAGE_PERM_LABELS) + list(MEMBER_ACTION_PERMS)
 
 
 class AdminUser(db.Model):
@@ -2155,7 +2159,7 @@ def require_perm(*perms):
         return err
     if any(admin_has_perm(p) for p in perms):
         return None
-    label = MEMBER_ACTION_PERMS.get(perms[0])
+    label = MEMBER_ACTION_PERMS.get(perms[0]) or PAGE_PERM_LABELS.get(perms[0])
     return jsonify({'error': f'您的帳號沒有「{label}」的權限' if label else '您的帳號沒有此功能的權限'}), 403
 
 
@@ -5707,6 +5711,8 @@ def admin_get_site_content():
     except Exception:
         data['form_fields'] = _DEFAULT_FF
     data['member_modules'] = __import__('json').dumps(member_module_modes())
+    if not admin_has_perm('payment'):
+        data.pop('payment_config', None)   # 內含金流金鑰
     return jsonify(data)
 
 @app.route('/admin/api/site-content', methods=['POST'])
@@ -6196,6 +6202,18 @@ with app.app_context():
     except Exception as e:
         db.session.rollback()
         print(f'[migrate] superadmin error: {e}')
+    # 一次性：「LINE 訊息文字」以前不在權限清單、人人可用；改為需勾選後，自動帶入給原本就能改「文字內容」的帳號
+    try:
+        if not SiteContent.query.filter_by(key='migrated_linecontent_perm').first():
+            for u in AdminUser.query.filter(AdminUser.role != 'superadmin').all():
+                perms = u.get_permissions()
+                if u.permissions and 'content' in perms and 'linecontent' not in perms:
+                    u.permissions = json.dumps(perms + ['linecontent'], ensure_ascii=False)
+            db.session.add(SiteContent(key='migrated_linecontent_perm', value='1'))
+            db.session.commit()
+    except Exception as e:   # 多個程序同時啟動時，另一個程序可能已完成
+        db.session.rollback()
+        print(f'[migrate] linecontent 權限略過：{e}')
     seed()
 
 # ─────────────────────────────────────────────
@@ -6231,7 +6249,7 @@ def admin_create_account():
     if AdminUser.query.filter_by(username=d['username'].strip()).first():
         return jsonify({'error': '帳號已存在'}), 400
     creator = get_current_admin()
-    allowed_roles = {'staff', 'admin', 'superadmin'}
+    allowed_roles = {'staff', 'manager', 'admin', 'superadmin'}
     u = AdminUser(
         username     = d['username'].strip(),
         display_name = d.get('display_name', '').strip(),
@@ -6263,7 +6281,7 @@ def admin_update_account(uid):
         return jsonify({'error': '不能修改權限比自己高的帳號'}), 403
     d = request.get_json() or {}
     import json as _j
-    allowed_roles = {'staff', 'admin', 'superadmin'}
+    allowed_roles = {'staff', 'manager', 'admin', 'superadmin'}
     if 'display_name' in d: u.display_name = d['display_name']
     if 'role' in d and d['role'] in allowed_roles: u.role = d['role']
     if 'is_active' in d: u.is_active = d['is_active']
@@ -6411,6 +6429,9 @@ def admin_get_login_logs():
     uname   = request.args.get('username', '').strip()
     success = request.args.get('success', '')   # '1' / '0' / ''
     q = AdminLoginLog.query.order_by(AdminLoginLog.login_at.desc())
+    if not admin_has_perm('logs'):   # 沒有「登入紀錄」權限：只看得到自己的（左下角顯示本次／上次登入）
+        me = get_current_admin()
+        q = q.filter(AdminLoginLog.username == (me.username if me else ''))
     if uname:
         q = q.filter(AdminLoginLog.username.ilike(f'%{uname}%'))
     if success == '1':
@@ -6436,7 +6457,9 @@ def admin_get_line_qa():
 def admin_add_line_qa():
     err = check_admin()
     if err: return err
-    d = request.get_json()
+    d = request.get_json() or {}
+    if not str(d.get('keywords') or '').strip() or not str(d.get('reply') or '').strip():
+        return jsonify({'error': '請填寫關鍵字與回覆內容'}), 400
     item = LineQA(keywords=d['keywords'], reply=d['reply'],
                   sort_order=d.get('sort_order', 10))
     db.session.add(item); db.session.commit()

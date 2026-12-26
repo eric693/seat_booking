@@ -2763,7 +2763,7 @@ input[list]::-webkit-calendar-picker-indicator { display: none !important; }
       <div class="fg"><label>狀態</label><select class="fselect" id="acc-active"><option value="true">啟用</option><option value="false">停用</option></select></div>
     </div>
     <div style="margin-top:8px;">
-      <div style="font-size:13px;font-weight:600;margin-bottom:6px;">功能權限</div>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;"><div style="font-size:13px;font-weight:600;">功能權限</div><button type="button" class="btn btn-outline btn-sm" onclick="applyRolePreset()">帶入角色預設</button></div>
       <div id="accPermGrid" style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;padding:14px;background:var(--paper);border-radius:6px;border:1px solid var(--border);"></div>
     </div>
     <div class="modal-footer"><button class="btn btn-outline" onclick="closeAccountModal()">取消</button><button class="btn btn-primary" onclick="saveAccount()">儲存</button></div>
@@ -2965,6 +2965,7 @@ function openSlotBooking(room, b) {
   if (b.status === 'confirmed') btn.push(`<button class="btn btn-primary" onclick="slotSetStatus(${b.id},'complete')">標記完成</button>`);
   if (b.status !== 'completed') btn.push(`<button class="btn btn-danger" onclick="slotSetStatus(${b.id},'cancel')">取消預約</button>`);
   btn.push(`<button class="btn btn-outline" onclick="closeSlotModal();openBookingEditModal(${b.id})">編輯詳細資料</button>`);
+  if (!canDo('bookings')) btn.length = 0;
   _slotModal(`
     ${_modalHead(`${escH(room.name)}`, `${escH(_floorData.date)} · ${segs}`)}
     <div class="slot-status-pill s-${b.status}">${FB_STATUS[b.status]?.label || b.status}</div>
@@ -2998,7 +2999,7 @@ function openSlotBlocked(room, bl) {
     <div class="slot-status-pill s-blocked">封鎖${bl.all_rooms ? '（全館）' : ''}</div>
     <div class="slot-kv-list">${_kv('原因', escH(bl.reason) || '（未填）')}</div>
     ${bl.all_rooms ? '<div class="slot-hint">這是全館封鎖，解除後所有會議室的這個時段都會重新開放。</div>' : ''}
-    <div class="slot-actions"><button class="btn btn-danger" onclick="slotUnblock(${bl.id})">解除封鎖</button><button class="btn btn-outline" onclick="closeSlotModal()">關閉</button></div>`);
+    <div class="slot-actions">${canDo('blocked') ? `<button class="btn btn-danger" onclick="slotUnblock(${bl.id})">解除封鎖</button>` : ''}<button class="btn btn-outline" onclick="closeSlotModal()">關閉</button></div>`);
 }
 async function slotUnblock(id) {
   if (!confirm('確定解除這個封鎖時段？')) return;
@@ -3009,6 +3010,8 @@ async function slotUnblock(id) {
 // ── 點空閒的格子：新增預約或封鎖 ──
 let _slotFreeCtx = null;
 function openSlotFree(room, i) {
+  const canBook = canDo('bookings'), canBlock = canDo('blocked');
+  if (!canBook && !canBlock) return;
   // 從點的格子往後找連續可用的範圍（空閒或非服務時段），作為結束時間的選項
   let last = i;
   while (last + 1 < SLOT_COUNT && ['free', 'closed'].includes(room.cells[last + 1].state)) last++;
@@ -3021,8 +3024,8 @@ function openSlotFree(room, i) {
     ${closedNote}
     <div class="fg"><label>結束時間</label><select class="fselect" id="sf-end" onchange="slotUpdatePrice()">${endOpts.join('')}</select></div>
     <div class="slot-tabs">
-      <button class="slot-tab active" data-tab="book" onclick="slotTab('book')">新增預約</button>
-      <button class="slot-tab" data-tab="block" onclick="slotTab('block')">封鎖時段</button>
+      ${canBook ? `<button class="slot-tab active" data-tab="book" onclick="slotTab('book')">新增預約</button>` : ''}
+      ${canBlock ? `<button class="slot-tab" data-tab="block" onclick="slotTab('block')">封鎖時段</button>` : ''}
     </div>
     <div id="sf-book">
       <div class="fgrid">
@@ -3042,6 +3045,7 @@ function openSlotFree(room, i) {
       <label class="slot-check"><input type="checkbox" id="sf-allrooms"> 全館封鎖（所有會議室這個時段都不開放）</label>
       <div class="slot-actions"><button class="btn btn-danger" onclick="slotCreateBlock()">封鎖這個時段</button><button class="btn btn-outline" onclick="closeSlotModal()">取消</button></div>
     </div>`);
+  slotTab(canBook ? 'book' : 'block');
   slotUpdatePrice();
 }
 function slotTab(tab) {
@@ -3121,7 +3125,8 @@ function clearStatFilters() {
 }
 
 async function loadDashboard() {
-  await loadStats();
+  await loadCurrentUser();   // 先取得權限，才知道要顯示哪些操作
+  if (canDo('dashboard')) await loadStats();
   try {
     const rr = await fetch('/admin/api/rooms', { headers: H });
     const rooms = await rr.json();
@@ -3132,8 +3137,7 @@ async function loadDashboard() {
     const sc = await (await fetch('/api/site-content', { headers: H })).json();
     if (sc.logo_url) applyLogo(sc.logo_url);
   } catch(e) {}
-  loadDashboardBookings();
-  loadCurrentUser();
+  if (canDo('dashboard')) loadDashboardBookings();
 }
 
 async function loadDashboardBookings() {
@@ -3162,10 +3166,10 @@ async function loadDashboardBookings() {
       <td>${b.date}</td>
       <td>${fmtSegments(b)}</td>
       <td>${badgeHtml(b.status)}</td>
-      <td><div style="display:flex;gap:4px;flex-wrap:wrap;">
+      <td><div style="display:flex;gap:4px;flex-wrap:wrap;">${!canDo('bookings') ? '—' : `
         ${b.status==='pending'?`<button class="btn btn-outline btn-sm" onclick="confirmBooking(${b.id})" style="border-color:#1d4ed8;color:#1d4ed8;">確認</button>`:''}
         ${b.status==='confirmed'||b.status==='pending'?`<button class="btn btn-danger btn-sm" onclick="cancelBooking(${b.id})">取消</button>`:''}
-        <button class="btn btn-sm" onclick="deleteBooking(${b.id})" style="background:#6b3a2a;color:#fff;border:none;border-radius:4px;cursor:pointer;padding:4px 10px;font-size:12px;">刪除</button>
+        <button class="btn btn-sm" onclick="deleteBooking(${b.id})" style="background:#6b3a2a;color:#fff;border:none;border-radius:4px;cursor:pointer;padding:4px 10px;font-size:12px;">刪除</button>`}
       </div></td>
     </tr>`).join('');
   } catch(e) { console.error(e); }
@@ -4800,6 +4804,7 @@ const ALL_PAGES = [
   {id:'scan',        label:'掃碼累點'},
   {id:'chat',        label:'聊天記錄'},
   {id:'lineqa',      label:'LINE問答'},
+  {id:'linecontent', label:'LINE訊息文字'},
   {id:'payment',     label:'付款設定'},
   {id:'accounts',    label:'帳號管理'},
   {id:'logs',        label:'登入紀錄'},
@@ -4816,6 +4821,18 @@ const MEMBER_PERMS = [
   {id:'members.block',    label:'停用／解除停用'},
   {id:'members.delete',   label:'刪除'},
 ];
+
+// 各角色的預設權限：選角色時自動帶入，之後可再逐項調整
+function rolePreset(role) {
+  const all = [...ALL_PAGES, ...MEMBER_PERMS].map(p => p.id);
+  const preset = { superadmin: all, admin: all, manager: ['dashboard','bookings','rooms','members','consumption'], staff: ['dashboard','bookings'] }[role] || [];
+  return preset.filter(canDo);   // 不能給予自己沒有的權限
+}
+let _permOrig = null;   // 編輯中帳號原本的角色與權限；切回原角色時還原
+function applyRolePreset() {
+  renderPermGrid(rolePreset(document.getElementById('acc-role').value));
+  toast('已依角色帶入預設權限，可再逐項調整');
+}
 
 function roleLabel(r) { return {superadmin:'超級管理員',admin:'管理員',manager:'店長/經理',staff:'門市人員'}[r] || r; }
 function roleBadgeClass(r) { return {superadmin:'badge-superadmin',admin:'badge-admin',manager:'badge-manager',staff:'badge-staff'}[r] || 'badge-gray'; }
@@ -4862,9 +4879,8 @@ async function loadAccounts() {
 
 function onRoleChange() {
   const role = document.getElementById('acc-role').value;
-  const isSuperadmin = role === 'superadmin';
-  document.getElementById('accPermGrid').querySelectorAll('input[type=checkbox]').forEach(cb => { cb.disabled = isSuperadmin; if (isSuperadmin) cb.checked = true; });
-  syncMemberPerms();
+  if (_permOrig && _permOrig.role === role) renderPermGrid(_permOrig.perms);
+  else applyRolePreset();
 }
 
 function openAddAccount() {
@@ -4877,7 +4893,8 @@ function openAddAccount() {
   const s = document.getElementById('acc-pw-status'); if (s) { s.textContent = ''; s.style.color = ''; }
   document.getElementById('acc-role').value = 'staff';
   document.getElementById('acc-active').value = 'true';
-  renderPermGrid([]);
+  _permOrig = null;
+  renderPermGrid(rolePreset('staff'));
   document.getElementById('accountModal').classList.add('show');
 }
 
@@ -4902,7 +4919,8 @@ function editAccount(id) {
     const s2 = document.getElementById('acc-pw-status'); if (s2) { s2.textContent = ''; s2.style.color='var(--ink-60)'; }
     document.getElementById('acc-role').value = u.role;
     document.getElementById('acc-active').value = u.is_active ? 'true' : 'false';
-    renderPermGrid(u.permissions||[]);
+    _permOrig = { role: u.role, perms: u.permissions || [] };
+    renderPermGrid(_permOrig.perms);
     document.getElementById('accountModal').classList.add('show');
   });
 }
@@ -6335,6 +6353,7 @@ function applyPermissions(perms, role) {
     'scan':        "showPage('scan'",
     'chat':        "showPage('chat'",
     'lineqa':      "showPage('lineqa'",
+    'linecontent': "showPage('linecontent'",
     'accounts':    "showPage('accounts'",
     'payment':     "showPage('payment'",
     'logs':        "showPage('logs'",
@@ -6860,6 +6879,6 @@ window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); _pwaPr
 window.addEventListener('appinstalled', () => { document.getElementById('pwaInstallBtn').style.display = 'none'; toast('已安裝到桌面'); });
 async function pwaInstall() { if (!_pwaPrompt) return; _pwaPrompt.prompt(); await _pwaPrompt.userChoice; _pwaPrompt = null; document.getElementById('pwaInstallBtn').style.display = 'none'; }
 </script>
-<script src="/static/admin_extras.js?v=20261226PERM"></script>
+<script src="/static/admin_extras.js?v=20261226PERM2"></script>
 </body>
 </html>
